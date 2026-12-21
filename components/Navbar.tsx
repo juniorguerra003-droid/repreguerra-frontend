@@ -3,22 +3,21 @@
 /**
  * components/Navbar.tsx
  *
- * Barra de navegación corporativa global.
+ * Barra de navegación corporativa global (estilo Bento / Tech-Hardware).
  *
- * Características:
- *  - Sticky top con glassmorphism + sombra sutil
- *  - Logo "Repreguerra" con tipografía de alto peso
- *  - Links de navegación fluida: Inicio, Catálogo, Quiénes Somos, Contacto
- *  - Zona derecha: Auth (Login/Registro vs Hola+MisPedidos+Salir) + Carrito
- *  - Menú hamburguesa en mobile (drawer lateral)
- *  - Se oculta automáticamente en rutas /admin
- *  - z-index: 40 (CartDrawer usa 50, modales 60)
+ *  - Sticky top, glassmorphism blanco + sombra al hacer scroll
+ *  - Izquierda: BrandLogo · Centro: Inicio, Catálogo, Marcas, Servicios,
+ *    Nosotros, Contacto · Derecha: búsqueda, auth, carrito y CTA de cotización
+ *  - Búsqueda → /catalogo?q=… (inline en 2xl, panel desplegable en pantallas menores)
+ *  - Menú hamburguesa en móvil / tablet
+ *  - Se oculta en rutas /admin
+ *  - z-index: Navbar 40 < CartDrawer 50 < Modales 60
  */
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
+import type { FormEvent } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import { siteConfig } from '@/lib/constants';
+import { usePathname, useRouter } from 'next/navigation';
 import {
   ShoppingCart,
   Menu,
@@ -28,10 +27,14 @@ import {
   Heart,
   LogOut,
   ChevronRight,
+  ChevronDown,
+  Search,
+  MessageCircle,
 } from 'lucide-react';
 import { useCart } from '@/context/CartContext';
 import { useAuth } from '@/context/AuthContext';
 import CartDrawer from '@/components/CartDrawer';
+import BrandLogo from '@/components/BrandLogo';
 
 // ─────────────────────────────────────────────
 // Links de navegación
@@ -40,9 +43,17 @@ import CartDrawer from '@/components/CartDrawer';
 const NAV_LINKS = [
   { href: '/', label: 'Inicio' },
   { href: '/catalogo', label: 'Catálogo' },
-  { href: '/#quienes-somos', label: 'Quiénes Somos' },
-  { href: '/#encuentranos', label: 'Contacto' },
+  { href: '/marcas', label: 'Marcas' },
+  { href: '/servicios', label: 'Servicios' },
+  { href: '/nosotros', label: 'Nosotros' },
+  { href: '/contacto', label: 'Contacto' },
 ] as const;
+
+function isLinkActive(pathname: string, href: string): boolean {
+  if (href === '/') return pathname === '/';
+  if (href === '/catalogo') return pathname.startsWith('/catalogo') || pathname.startsWith('/producto');
+  return pathname.startsWith(href);
+}
 
 // ─────────────────────────────────────────────
 // Componente principal
@@ -50,75 +61,108 @@ const NAV_LINKS = [
 
 export default function Navbar() {
   const pathname = usePathname();
+  const router = useRouter();
   const { totalItems } = useCart();
   const { user, isHydrated, logout } = useAuth();
 
   const [cartOpen, setCartOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const [query, setQuery] = useState('');
+
+  const userMenuRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const openCart = useCallback(() => setCartOpen(true), []);
   const closeCart = useCallback(() => setCartOpen(false), []);
 
-  // Detectar scroll para dar profundidad al header
+  // Sombra al hacer scroll
   useEffect(() => {
-    const handler = () => setScrolled(window.scrollY > 10);
+    const handler = () => setScrolled(window.scrollY > 8);
+    handler();
     window.addEventListener('scroll', handler, { passive: true });
     return () => window.removeEventListener('scroll', handler);
   }, []);
 
-  // Cerrar menú móvil al navegar
+  // Cerrar paneles al navegar
   useEffect(() => {
     setMobileMenuOpen(false);
+    setSearchOpen(false);
+    setUserMenuOpen(false);
   }, [pathname]);
+
+  // Cerrar el menú de usuario al hacer clic fuera
+  useEffect(() => {
+    if (!userMenuOpen) return;
+    const handler = (e: MouseEvent) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
+        setUserMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [userMenuOpen]);
+
+  // Enfocar el buscador cuando se abre el panel
+  useEffect(() => {
+    if (searchOpen) searchInputRef.current?.focus();
+  }, [searchOpen]);
+
+  const handleSearch = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const q = query.trim();
+    setSearchOpen(false);
+    setMobileMenuOpen(false);
+    router.push(q ? `/catalogo?q=${encodeURIComponent(q)}` : '/catalogo');
+  };
 
   // No renderizar en rutas de admin
   if (pathname.startsWith('/admin')) return null;
 
+  const searchField = (
+    <div className="relative w-full">
+      <Search size={16} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
+      <input
+        ref={searchInputRef}
+        type="search"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder="Buscar equipos…"
+        aria-label="Buscar equipos"
+        className="w-full rounded-full border border-slate-200 bg-slate-50 py-2.5 pl-10 pr-4 text-sm font-medium text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-500/10"
+      />
+    </div>
+  );
+
   return (
     <>
       <header
-        className={`sticky top-0 z-40 w-full transition-all duration-300 ${
+        className={`sticky top-0 z-40 w-full border-b bg-white/85 backdrop-blur-xl transition-shadow duration-300 ${
           scrolled
-            ? 'bg-white/95 backdrop-blur-xl shadow-lg shadow-gray-200/50 border-b border-gray-100'
-            : 'bg-white/80 backdrop-blur-md border-b border-transparent'
+            ? 'border-slate-200 shadow-[0_10px_30px_-14px_rgba(15,23,42,0.22)]'
+            : 'border-slate-200/60 shadow-none'
         }`}
       >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6">
-          <div className="flex items-center justify-between h-16 md:h-18">
-
+        <div className="mx-auto max-w-7xl px-4 sm:px-6">
+          <div className="flex h-16 items-center justify-between gap-2 sm:h-[68px] sm:gap-4">
             {/* ── Logo ── */}
-            <Link
-              href="/"
-              className="flex items-center gap-3 group"
-              id="navbar-logo"
-            >
-              <div className="w-10 h-10 rounded-full overflow-hidden shadow-lg shadow-blue-200/60 group-hover:shadow-blue-300/80 transition-shadow">
-                <img 
-                  src="https://graph.facebook.com/repreguerra.pe/picture?type=large" 
-                  alt={siteConfig.name}
-                  className="w-full h-full object-cover"
-                />
-              </div>
-              <span className="text-xl font-extrabold tracking-tight text-gray-900 group-hover:text-blue-600 transition-colors hidden sm:block">
-                {siteConfig.name}
-              </span>
-            </Link>
+            <BrandLogo id="navbar-logo" />
 
-            {/* ── Nav links (desktop) ── */}
-            <nav className="hidden md:flex items-center gap-1" id="navbar-desktop-nav">
+            {/* ── Nav links (desktop xl+) ── */}
+            <nav className="hidden items-center gap-0.5 xl:flex" id="navbar-desktop-nav" aria-label="Principal">
               {NAV_LINKS.map(({ href, label }) => {
-                const isActive = href === '/' 
-                  ? pathname === '/' 
-                  : (!href.startsWith('/#') && pathname.startsWith(href));
+                const active = isLinkActive(pathname, href);
                 return (
                   <Link
-                    key={label}
+                    key={href}
                     href={href}
-                    className={`relative px-4 py-2 rounded-lg text-sm font-semibold transition-all duration-200 ${
-                      isActive
-                        ? 'text-blue-600 bg-blue-50'
-                        : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
+                    aria-current={active ? 'page' : undefined}
+                    className={`relative rounded-full px-3.5 py-2 text-[13px] font-semibold transition-colors ${
+                      active
+                        ? 'bg-blue-50 text-blue-700'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-950'
                     }`}
                   >
                     {label}
@@ -127,181 +171,229 @@ export default function Navbar() {
               })}
             </nav>
 
-            {/* ── Zona derecha: Auth + Carrito + Hamburguesa ── */}
-            <div className="flex items-center gap-2">
+            {/* ── Zona derecha ── */}
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+              {/* Buscador inline (2xl) */}
+              <form onSubmit={handleSearch} className="mr-1 hidden w-56 2xl:block" role="search">
+                {searchField}
+              </form>
 
-              {/* Auth zone — solo muestra al hidratar para evitar layout shift */}
+              {/* Botón de búsqueda (< 2xl) */}
+              <button
+                type="button"
+                onClick={() => setSearchOpen((v) => !v)}
+                aria-label="Buscar equipos"
+                aria-expanded={searchOpen}
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700 sm:h-11 sm:w-11 2xl:hidden"
+              >
+                {searchOpen ? <X size={18} /> : <Search size={18} />}
+              </button>
+
+              {/* Auth (solo md+; en móvil va dentro del menú) */}
               {isHydrated && (
-                <div className="hidden md:flex items-center gap-2">
+                <div className="hidden md:block">
                   {user ? (
-                      <div className="relative group cursor-pointer py-2">
-                        <div className="flex items-center gap-2 hover:bg-slate-100 px-3 py-1.5 rounded-xl transition">
-                          <div className="w-8 h-8 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-xs shadow-sm">
-                            {user.nombre.charAt(0).toUpperCase()}
-                          </div>
-                          <span className="text-sm text-gray-700 font-medium hidden lg:block">
-                            Hola, <strong className="text-gray-900">{user.nombre.split(' ')[0]}</strong>
-                          </span>
-                        </div>
-                        
-                        <div className="absolute top-full right-0 w-48 bg-white border border-gray-100 shadow-xl rounded-2xl p-2 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 transform origin-top-right scale-95 group-hover:scale-100 z-50">
-                          <Link
-                            href="/perfil"
-                            className="flex items-center gap-2 text-gray-600 hover:text-blue-600 px-3 py-2.5 rounded-xl hover:bg-blue-50 text-sm font-semibold transition"
-                          >
-                            <User size={16} />
-                            Mi Perfil
-                          </Link>
-                          <Link
-                            href="/mis-pedidos"
-                            id="nav-mis-pedidos"
-                            className="flex items-center gap-2 text-gray-600 hover:text-blue-600 px-3 py-2.5 rounded-xl hover:bg-blue-50 text-sm font-semibold transition"
-                          >
-                            <Package size={16} />
-                            Mis Pedidos
-                          </Link>
-                          <Link
-                            href="/favoritos"
-                            className="flex items-center gap-2 text-gray-600 hover:text-red-500 px-3 py-2.5 rounded-xl hover:bg-red-50 text-sm font-semibold transition"
-                          >
-                            <Heart size={16} />
-                            Favoritos
-                          </Link>
-                          <div className="h-px w-full bg-gray-100 my-1" />
-                          <button
-                            id="nav-logout-btn"
-                            onClick={logout}
-                            className="w-full flex items-center gap-2 text-gray-500 hover:text-red-600 px-3 py-2.5 rounded-xl hover:bg-red-50 text-sm font-semibold transition"
-                          >
-                            <LogOut size={16} />
-                            Cerrar Sesión
-                          </button>
-                        </div>
+                    <div className="relative" ref={userMenuRef}>
+                      <button
+                        type="button"
+                        onClick={() => setUserMenuOpen((v) => !v)}
+                        aria-haspopup="menu"
+                        aria-expanded={userMenuOpen}
+                        className="flex items-center gap-2 rounded-full border border-slate-200 bg-white py-1 pl-1 pr-3 transition hover:border-blue-200 hover:bg-blue-50/60"
+                      >
+                        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-blue-600 to-indigo-600 text-xs font-bold text-white shadow-sm">
+                          {user.nombre.charAt(0).toUpperCase()}
+                        </span>
+                        <span className="hidden text-sm font-medium text-slate-600 lg:block">
+                          Hola, <strong className="text-slate-950">{user.nombre.split(' ')[0]}</strong>
+                        </span>
+                        <ChevronDown
+                          size={14}
+                          className={`text-slate-400 transition-transform ${userMenuOpen ? 'rotate-180' : ''}`}
+                        />
+                      </button>
+
+                      <div
+                        role="menu"
+                        className={`absolute right-0 top-full z-50 mt-2 w-56 origin-top-right rounded-2xl border border-slate-100 bg-white p-2 shadow-2xl shadow-slate-900/10 transition-all duration-200 ${
+                          userMenuOpen
+                            ? 'visible scale-100 opacity-100'
+                            : 'invisible scale-95 opacity-0'
+                        }`}
+                      >
+                        <Link
+                          href="/perfil"
+                          role="menuitem"
+                          className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-blue-50 hover:text-blue-700"
+                        >
+                          <User size={16} /> Mi Perfil
+                        </Link>
+                        <Link
+                          href="/mis-pedidos"
+                          id="nav-mis-pedidos"
+                          role="menuitem"
+                          className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-blue-50 hover:text-blue-700"
+                        >
+                          <Package size={16} /> Mis Pedidos
+                        </Link>
+                        <Link
+                          href="/favoritos"
+                          role="menuitem"
+                          className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-red-50 hover:text-red-500"
+                        >
+                          <Heart size={16} /> Favoritos
+                        </Link>
+                        <div className="my-1 h-px bg-slate-100" />
+                        <button
+                          id="nav-logout-btn"
+                          role="menuitem"
+                          onClick={logout}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-500 transition hover:bg-red-50 hover:text-red-600"
+                        >
+                          <LogOut size={16} /> Cerrar Sesión
+                        </button>
                       </div>
+                    </div>
                   ) : (
                     <Link
                       href="/login"
                       id="nav-login-btn"
-                      className="flex items-center gap-1.5 bg-gray-900 hover:bg-gray-800 text-white px-4 py-2 rounded-xl text-sm font-bold transition shadow-sm"
+                      className="flex h-11 items-center gap-2 rounded-full border border-slate-200 bg-white px-4 text-[13px] font-bold text-slate-700 transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
                     >
-                      <User size={15} />
-                      Iniciar Sesión
+                      <User size={16} />
+                      <span className="hidden lg:inline">Iniciar Sesión</span>
                     </Link>
                   )}
                 </div>
               )}
 
-              {/* Botón Carrito */}
+              {/* Carrito */}
               <button
                 id="cart-open-btn"
                 onClick={openCart}
                 aria-label={`Abrir carrito, ${totalItems} productos`}
-                className="relative flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl font-bold text-sm transition shadow-md shadow-blue-200/60 hover:shadow-blue-300/80"
+                className="relative flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-700 transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700 sm:h-11 sm:w-11"
               >
-                <ShoppingCart size={17} />
-                <span className="hidden sm:inline">Carrito</span>
+                <ShoppingCart size={18} />
                 {totalItems > 0 && (
-                  <span className="absolute -top-2 -right-2 bg-red-500 text-white text-[10px] font-extrabold min-w-[20px] h-5 px-1 rounded-full flex items-center justify-center shadow-sm animate-bounce">
+                  <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] font-extrabold text-white shadow-md ring-2 ring-white">
                     {totalItems}
                   </span>
                 )}
               </button>
 
-              {/* Hamburguesa mobile */}
+              {/* CTA cotización (lg+) */}
+              <Link
+                href="/contacto#cotizar"
+                className="hidden items-center gap-2 rounded-full bg-blue-600 px-5 py-3 text-[13px] font-bold text-white shadow-lg shadow-blue-600/25 transition hover:-translate-y-0.5 hover:bg-blue-700 hover:shadow-blue-600/35 lg:inline-flex"
+              >
+                Solicitar Cotización
+              </Link>
+
+              {/* Hamburguesa (< xl) */}
               <button
                 id="mobile-menu-toggle"
-                onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+                onClick={() => setMobileMenuOpen((v) => !v)}
                 aria-label="Menú de navegación"
-                className="md:hidden w-10 h-10 rounded-xl flex items-center justify-center text-gray-600 hover:bg-gray-100 transition"
+                aria-expanded={mobileMenuOpen}
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-100 sm:h-11 sm:w-11 xl:hidden"
               >
-                {mobileMenuOpen ? <X size={22} /> : <Menu size={22} />}
+                {mobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
               </button>
             </div>
           </div>
         </div>
 
-        {/* ── Mobile menu drawer ── */}
+        {/* ── Panel de búsqueda (< 2xl) ── */}
         <div
-          className={`md:hidden overflow-hidden transition-all duration-300 ease-in-out ${
-            mobileMenuOpen ? 'max-h-[500px] opacity-100' : 'max-h-0 opacity-0'
+          className={`overflow-hidden transition-all duration-300 ease-in-out 2xl:hidden ${
+            searchOpen ? 'max-h-24 opacity-100' : 'max-h-0 opacity-0'
           }`}
         >
-          <div className="px-4 pb-5 pt-2 border-t border-gray-100 bg-white/95 backdrop-blur-xl space-y-1">
-            {/* Nav links */}
+          <form onSubmit={handleSearch} role="search" className="mx-auto max-w-7xl px-4 pb-4 pt-1 sm:px-6">
+            {searchField}
+          </form>
+        </div>
+
+        {/* ── Menú móvil / tablet ── */}
+        <div
+          className={`overflow-hidden transition-all duration-300 ease-in-out xl:hidden ${
+            mobileMenuOpen ? 'max-h-[640px] opacity-100' : 'max-h-0 opacity-0'
+          }`}
+        >
+          <div className="space-y-1 border-t border-slate-100 bg-white/95 px-4 pb-5 pt-3 sm:px-6">
             {NAV_LINKS.map(({ href, label }) => {
-              const isActive = href === '/' 
-                ? pathname === '/' 
-                : (!href.startsWith('/#') && pathname.startsWith(href));
+              const active = isLinkActive(pathname, href);
               return (
                 <Link
-                  key={label}
+                  key={href}
                   href={href}
-                  className={`flex items-center justify-between px-4 py-3 rounded-xl text-sm font-semibold transition ${
-                    isActive ? 'bg-blue-50 text-blue-600' : 'text-gray-700 hover:bg-blue-50 hover:text-blue-600'
+                  className={`flex items-center justify-between rounded-2xl px-4 py-3 text-sm font-semibold transition ${
+                    active ? 'bg-blue-50 text-blue-700' : 'text-slate-700 hover:bg-slate-50 hover:text-blue-700'
                   }`}
                 >
                   {label}
-                  <ChevronRight size={16} className={isActive ? 'text-blue-400' : 'text-gray-300'} />
+                  <ChevronRight size={16} className={active ? 'text-blue-400' : 'text-slate-300'} />
                 </Link>
               );
             })}
 
-            {/* Divider */}
-            <div className="h-px bg-gray-100 my-2" />
+            <Link
+              href="/contacto#cotizar"
+              className="mt-2 flex items-center justify-center gap-2 rounded-2xl bg-blue-600 px-4 py-3.5 text-sm font-bold text-white shadow-lg shadow-blue-600/25 transition hover:bg-blue-700"
+            >
+              <MessageCircle size={17} /> Solicitar Cotización
+            </Link>
 
-            {/* Auth mobile */}
-            {isHydrated && (
-              user ? (
+            <div className="my-2 h-px bg-slate-100" />
+
+            {isHydrated &&
+              (user ? (
                 <div className="space-y-1">
-                  <div className="px-4 py-2 text-xs font-bold text-gray-400 uppercase tracking-widest">
+                  <div className="px-4 py-2 text-[11px] font-bold uppercase tracking-widest text-slate-400">
                     Hola, {user.nombre.split(' ')[0]}
                   </div>
                   <Link
                     href="/perfil"
-                    className="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold text-gray-700 hover:bg-blue-50 hover:text-blue-600 transition"
+                    className="flex items-center gap-3 rounded-2xl px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-blue-50 hover:text-blue-700"
                   >
-                    <User size={17} className="text-blue-500" />
-                    Mi Perfil
+                    <User size={17} className="text-blue-500" /> Mi Perfil
                   </Link>
                   <Link
                     href="/mis-pedidos"
-                    className="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold text-gray-700 hover:bg-blue-50 hover:text-blue-600 transition"
+                    className="flex items-center gap-3 rounded-2xl px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-blue-50 hover:text-blue-700"
                   >
-                    <Package size={17} className="text-blue-500" />
-                    Mis Pedidos
+                    <Package size={17} className="text-blue-500" /> Mis Pedidos
                   </Link>
                   <Link
                     href="/favoritos"
-                    className="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold text-gray-700 hover:bg-red-50 hover:text-red-500 transition"
+                    className="flex items-center gap-3 rounded-2xl px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-red-50 hover:text-red-500"
                   >
-                    <Heart size={17} className="text-red-500" />
-                    Favoritos
+                    <Heart size={17} className="text-red-500" /> Favoritos
                   </Link>
                   <button
                     onClick={logout}
-                    className="flex items-center gap-3 w-full px-4 py-3 rounded-xl text-sm font-semibold text-red-500 hover:bg-red-50 transition"
+                    className="flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-sm font-semibold text-red-500 transition hover:bg-red-50"
                   >
-                    <LogOut size={17} />
-                    Cerrar Sesión
+                    <LogOut size={17} /> Cerrar Sesión
                   </button>
                 </div>
               ) : (
                 <div className="flex gap-2 pt-1">
                   <Link
                     href="/login"
-                    className="flex-1 bg-gray-900 hover:bg-gray-800 text-white text-center py-3 rounded-xl text-sm font-bold transition"
+                    className="flex-1 rounded-2xl border border-slate-200 py-3 text-center text-sm font-bold text-slate-800 transition hover:bg-slate-50"
                   >
                     Iniciar Sesión
                   </Link>
                   <Link
                     href="/registro"
-                    className="flex-1 bg-blue-600 hover:bg-blue-700 text-white text-center py-3 rounded-xl text-sm font-bold transition"
+                    className="flex-1 rounded-2xl bg-slate-950 py-3 text-center text-sm font-bold text-white transition hover:bg-slate-800"
                   >
                     Registrarse
                   </Link>
                 </div>
-              )
-            )}
+              ))}
           </div>
         </div>
       </header>

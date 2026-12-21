@@ -93,7 +93,7 @@ export default function FavoritosPage() {
           </div>
         ) : (
           <div className="mt-8">
-            <Catalog productos={favorites} categorias={[]} marcas={[]} />
+            <Catalog productos={favorites} categorias={[]} marcas={[]} embedded />
           </div>
         )}
       </div>

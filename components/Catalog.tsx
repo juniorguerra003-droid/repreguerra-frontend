@@ -1,218 +1,499 @@
 "use client";
-import { useState, useMemo } from 'react';
+
+/**
+ * components/Catalog.tsx
+ *
+ * Catálogo con búsqueda en tiempo real, filtros por categoría / marca /
+ * oferta / disponibilidad, ordenamiento y "cargar más".
+ * El modo `embedded` (usado en /favoritos) muestra solo buscador + grilla.
+ */
+
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { 
-  Search, PackageOpen, ShoppingBag, DollarSign, Heart, Sparkles, SlidersHorizontal, Tag, Star
+import {
+  Search,
+  PackageOpen,
+  SlidersHorizontal,
+  X,
+  Check,
+  Flame,
+  ChevronDown,
+  RotateCcw,
+  Layers,
+  Tags,
 } from 'lucide-react';
-import { siteConfig } from '@/lib/constants';
-import { useCart } from '@/context/CartContext';
-import WishlistButton from '@/components/WishlistButton';
-import type { Producto, Categoria } from '@/types/store';
-
 import ProductCard from '@/components/ProductCard';
+import { getPrecioFinal } from '@/lib/api';
+import type { Producto, Categoria, Marca } from '@/types/store';
 
 // ─────────────────────────────────────────────
-// Componente Principal: CatalogClient
+// Tipos y constantes
 // ─────────────────────────────────────────────
+
+type SortKey = 'relevancia' | 'recientes' | 'precio-asc' | 'precio-desc' | 'nombre';
+
+const SORT_OPTIONS: { value: SortKey; label: string }[] = [
+  { value: 'relevancia', label: 'Relevancia' },
+  { value: 'recientes', label: 'Más recientes' },
+  { value: 'precio-asc', label: 'Precio: menor a mayor' },
+  { value: 'precio-desc', label: 'Precio: mayor a menor' },
+  { value: 'nombre', label: 'Nombre (A–Z)' },
+];
+
+const PAGE_SIZE = 24;
 
 interface CatalogClientProps {
   productos: Producto[];
   categorias: Categoria[];
-  marcas: any[];
+  marcas: Marca[];
   initialCategory?: string;
+  initialBrand?: string;
+  initialQuery?: string;
   initialOffersOnly?: boolean;
+  /** Oculta cabecera y sidebar (se usa dentro de otras páginas, p. ej. favoritos). */
+  embedded?: boolean;
 }
 
-export default function CatalogClient({ productos, categorias, marcas, initialCategory, initialOffersOnly }: CatalogClientProps) {
-  const [searchTerm, setSearchTerm] = useState("");
-  const [selectedCategories, setSelectedCategories] = useState<string[]>(initialCategory ? [initialCategory] : []);
-  const [selectedBrands, setSelectedBrands] = useState<string[]>([]);
-  const [onlyOffers, setOnlyOffers] = useState(initialOffersOnly || false);
-  const [showMobileFilters, setShowMobileFilters] = useState(false);
+const normalize = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
-  // Toggle helpers
-  const toggleCategory = (id: string) => {
-    setSelectedCategories(prev => prev.includes(id) ? prev.filter(c => c !== id) : [...prev, id]);
+// ─────────────────────────────────────────────
+// Componente principal
+// ─────────────────────────────────────────────
+
+export default function CatalogClient({
+  productos,
+  categorias,
+  marcas,
+  initialCategory,
+  initialBrand,
+  initialQuery,
+  initialOffersOnly,
+  embedded = false,
+}: CatalogClientProps) {
+  const [searchTerm, setSearchTerm] = useState(initialQuery ?? '');
+  const [selectedCategories, setSelectedCategories] = useState<string[]>(
+    initialCategory && categorias.some((c) => c.id === initialCategory) ? [initialCategory] : []
+  );
+  const [selectedBrands, setSelectedBrands] = useState<string[]>(
+    initialBrand && marcas.some((m) => m.id === initialBrand) ? [initialBrand] : []
+  );
+  const [onlyOffers, setOnlyOffers] = useState(initialOffersOnly ?? false);
+  const [onlyStock, setOnlyStock] = useState(false);
+  const [sort, setSort] = useState<SortKey>('relevancia');
+  const [showFilters, setShowFilters] = useState(false);
+  const [limitState, setLimitState] = useState({ key: '', n: PAGE_SIZE });
+
+  const toggleCategory = (id: string) =>
+    setSelectedCategories((prev) => (prev.includes(id) ? prev.filter((c) => c !== id) : [...prev, id]));
+  const toggleBrand = (id: string) =>
+    setSelectedBrands((prev) => (prev.includes(id) ? prev.filter((b) => b !== id) : [...prev, id]));
+
+  const clearAll = () => {
+    setSearchTerm('');
+    setSelectedCategories([]);
+    setSelectedBrands([]);
+    setOnlyOffers(false);
+    setOnlyStock(false);
+    setSort('relevancia');
   };
 
-  const toggleBrand = (id: string) => {
-    setSelectedBrands(prev => prev.includes(id) ? prev.filter(b => b !== id) : [...prev, id]);
-  };
+  // Conteos para el sidebar
+  const categoryCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    productos.forEach((p) => map.set(p.categoryId, (map.get(p.categoryId) ?? 0) + 1));
+    return map;
+  }, [productos]);
 
-  // Filtrado
+  const brandCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    productos.forEach((p) => p.brandId && map.set(p.brandId, (map.get(p.brandId) ?? 0) + 1));
+    return map;
+  }, [productos]);
+
+  // Solo se listan marcas que tienen productos
+  const marcasConProductos = useMemo(() => marcas.filter((m) => (brandCounts.get(m.id) ?? 0) > 0), [marcas, brandCounts]);
+
+  // Índice de búsqueda precalculado
+  const indexed = useMemo(
+    () =>
+      productos.map((p) => ({
+        p,
+        haystack: normalize([p.nombre, p.sku, p.brand?.nombre, p.category?.nombre].filter(Boolean).join(' ')),
+      })),
+    [productos]
+  );
+
   const filteredProducts = useMemo(() => {
-    return productos.filter(p => {
-      // Búsqueda
-      const searchMatch = !searchTerm || 
-        p.nombre.toLowerCase().includes(searchTerm.toLowerCase()) || 
-        p.sku.toLowerCase().includes(searchTerm.toLowerCase());
-      
-      // Categorías
-      const catMatch = selectedCategories.length === 0 || selectedCategories.includes(p.categoryId);
-      
-      // Marcas
-      const brandMatch = selectedBrands.length === 0 || (p.brandId && selectedBrands.includes(p.brandId));
+    const tokens = normalize(searchTerm).split(/\s+/).filter(Boolean);
 
-      // Ofertas
-      const offerMatch = !onlyOffers || p.enOferta;
+    const result = indexed
+      .filter(({ p, haystack }) => {
+        if (tokens.length && !tokens.every((t) => haystack.includes(t))) return false;
+        if (selectedCategories.length && !selectedCategories.includes(p.categoryId)) return false;
+        if (selectedBrands.length && !(p.brandId && selectedBrands.includes(p.brandId))) return false;
+        if (onlyOffers && !p.enOferta) return false;
+        if (onlyStock && p.stock <= 0) return false;
+        return true;
+      })
+      .map(({ p }) => p);
 
-      return searchMatch && catMatch && brandMatch && offerMatch;
-    });
-  }, [productos, searchTerm, selectedCategories, selectedBrands, onlyOffers]);
+    const priceOf = (p: Producto) => (p.mostrarPrecio ? getPrecioFinal(p) : Number.POSITIVE_INFINITY);
 
-  return (
-    <div className="bg-slate-50 min-h-screen">
-      
-      {/* Header del Catálogo */}
-      <div className="bg-slate-900 pt-16 pb-24 px-6 relative overflow-hidden">
-        <div className="absolute top-0 inset-x-0 h-px bg-gradient-to-r from-transparent via-white/20 to-transparent"></div>
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-blue-900/40 via-transparent to-transparent"></div>
-        <div className="max-w-7xl mx-auto relative z-10 text-center">
-          <h1 className="text-4xl md:text-5xl font-extrabold text-white tracking-tight mb-4">
-            Catálogo de Productos
-          </h1>
-          <p className="text-slate-400 text-lg max-w-2xl mx-auto">
-            Encuentra exactamente lo que necesitas usando nuestros filtros avanzados.
-          </p>
-        </div>
+    switch (sort) {
+      case 'recientes':
+        return [...result].sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt));
+      case 'precio-asc':
+        return [...result].sort((a, b) => priceOf(a) - priceOf(b));
+      case 'precio-desc':
+        return [...result].sort((a, b) => {
+          const pa = priceOf(a);
+          const pb = priceOf(b);
+          if (pa === pb) return 0;
+          if (pa === Number.POSITIVE_INFINITY) return 1;
+          if (pb === Number.POSITIVE_INFINITY) return -1;
+          return pb - pa;
+        });
+      case 'nombre':
+        return [...result].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+      default:
+        return result;
+    }
+  }, [indexed, searchTerm, selectedCategories, selectedBrands, onlyOffers, onlyStock, sort]);
+
+  // "Cargar más": el límite se reinicia solo cuando cambian los filtros
+  const filterKey = JSON.stringify([searchTerm, selectedCategories, selectedBrands, onlyOffers, onlyStock, sort]);
+  const limit = limitState.key === filterKey ? limitState.n : PAGE_SIZE;
+  const visibleProducts = filteredProducts.slice(0, limit);
+  const remaining = filteredProducts.length - visibleProducts.length;
+
+  // Chips de filtros activos
+  const activeChips: { key: string; label: string; onRemove: () => void }[] = [
+    ...selectedCategories.map((id) => ({
+      key: `c-${id}`,
+      label: categorias.find((c) => c.id === id)?.nombre ?? 'Categoría',
+      onRemove: () => toggleCategory(id),
+    })),
+    ...selectedBrands.map((id) => ({
+      key: `b-${id}`,
+      label: marcas.find((m) => m.id === id)?.nombre ?? 'Marca',
+      onRemove: () => toggleBrand(id),
+    })),
+    ...(onlyOffers ? [{ key: 'offers', label: 'Ofertas', onRemove: () => setOnlyOffers(false) }] : []),
+    ...(onlyStock ? [{ key: 'stock', label: 'Disponibles', onRemove: () => setOnlyStock(false) }] : []),
+    ...(searchTerm.trim()
+      ? [{ key: 'q', label: `“${searchTerm.trim()}”`, onRemove: () => setSearchTerm('') }]
+      : []),
+  ];
+
+  const hasSidebar = !embedded && (categorias.length > 0 || marcasConProductos.length > 0);
+  const noQuickFilter = !onlyOffers && !onlyStock && sort !== 'recientes';
+
+  // ── Barra de búsqueda + orden ──
+  const toolbar = (
+    <div className="bento-card flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:p-4">
+      <div className="relative flex-1">
+        <Search size={18} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
+        <input
+          type="search"
+          placeholder="Buscar por nombre, marca o SKU…"
+          value={searchTerm}
+          onChange={(e) => setSearchTerm(e.target.value)}
+          aria-label="Buscar productos"
+          className="w-full rounded-2xl border border-slate-200 bg-slate-50 py-3 pl-11 pr-10 text-sm font-medium text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-500/10"
+        />
+        {searchTerm && (
+          <button
+            onClick={() => setSearchTerm('')}
+            aria-label="Borrar búsqueda"
+            className="absolute right-3 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full bg-slate-200 text-slate-600 transition hover:bg-slate-300"
+          >
+            <X size={13} />
+          </button>
+        )}
       </div>
 
-      <div className="max-w-7xl mx-auto px-6 -mt-10 relative z-20 pb-24">
-        <div className="flex flex-col lg:flex-row gap-8">
-          
-          {/* Botón Filtros Mobile */}
-          <button 
-            onClick={() => setShowMobileFilters(!showMobileFilters)}
-            className="lg:hidden w-full bg-white border border-slate-200 shadow-sm rounded-xl py-3 px-4 font-bold text-slate-800 flex items-center justify-center gap-2"
+      <div className="flex items-center gap-2">
+        <div className="relative flex-1 sm:flex-none">
+          <select
+            value={sort}
+            onChange={(e) => setSort(e.target.value as SortKey)}
+            aria-label="Ordenar productos"
+            style={{ appearance: 'none', WebkitAppearance: 'none', MozAppearance: 'none' }}
+            className="w-full appearance-none rounded-2xl border border-slate-200 bg-white py-3 pl-4 pr-10 text-sm font-semibold text-slate-700 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 sm:w-56"
           >
-            <SlidersHorizontal size={18} /> 
-            {showMobileFilters ? "Ocultar Filtros" : "Mostrar Filtros Avanzados"}
+            {SORT_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+          <ChevronDown size={16} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+        </div>
+
+        {hasSidebar && (
+          <button
+            onClick={() => setShowFilters((v) => !v)}
+            aria-expanded={showFilters}
+            className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-700 transition hover:border-blue-200 hover:bg-blue-50 lg:hidden"
+          >
+            <SlidersHorizontal size={16} /> Filtros
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
+  // ── Resultados ──
+  const results = (
+    <div className="min-w-0 flex-1">
+      {/* Chips rápidos */}
+      {!embedded && (
+        <div className="hide-scrollbar -mx-1 mb-4 flex gap-2 overflow-x-auto px-1 pb-1">
+          <button
+            onClick={() => {
+              setOnlyOffers(false);
+              setOnlyStock(false);
+              setSort('relevancia');
+            }}
+            className={`shrink-0 rounded-full px-4 py-2 text-[13px] font-bold transition ${
+              noQuickFilter ? 'bg-slate-950 text-white shadow-md' : 'border border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+            }`}
+          >
+            Todos
+          </button>
+          <button
+            onClick={() => setOnlyOffers((v) => !v)}
+            className={`flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-[13px] font-bold transition ${
+              onlyOffers ? 'bg-red-600 text-white shadow-md shadow-red-600/25' : 'border border-slate-200 bg-white text-slate-600 hover:border-red-200 hover:text-red-600'
+            }`}
+          >
+            <Flame size={14} /> Ofertas
+          </button>
+          <button
+            onClick={() => setOnlyStock((v) => !v)}
+            className={`shrink-0 rounded-full px-4 py-2 text-[13px] font-bold transition ${
+              onlyStock ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/25' : 'border border-slate-200 bg-white text-slate-600 hover:border-emerald-200 hover:text-emerald-700'
+            }`}
+          >
+            Disponibles
+          </button>
+          <button
+            onClick={() => setSort((s) => (s === 'recientes' ? 'relevancia' : 'recientes'))}
+            className={`shrink-0 rounded-full px-4 py-2 text-[13px] font-bold transition ${
+              sort === 'recientes' ? 'bg-blue-600 text-white shadow-md shadow-blue-600/25' : 'border border-slate-200 bg-white text-slate-600 hover:border-blue-200 hover:text-blue-700'
+            }`}
+          >
+            Novedades
           </button>
 
-          {/* SIDEBAR (Filtros Izquierdos) */}
-          <aside className={`w-full lg:w-72 flex-shrink-0 space-y-6 ${showMobileFilters ? 'block' : 'hidden lg:block'}`}>
-            
-            {/* Buscador */}
-            <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
-              <h3 className="font-bold text-slate-800 mb-3 text-sm uppercase tracking-widest">Buscar</h3>
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-                <input 
-                  type="text" 
-                  placeholder="Nombre o SKU..." 
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition-all text-sm font-medium"
-                />
-              </div>
-            </div>
+          {/* Categorías (solo móvil / tablet; en desktop están en el sidebar) */}
+          {categorias.length > 0 && <span className="mx-1 w-px shrink-0 self-stretch bg-slate-200 lg:hidden" />}
+          {categorias.map((cat) => {
+            const active = selectedCategories.includes(cat.id);
+            return (
+              <button
+                key={cat.id}
+                onClick={() => toggleCategory(cat.id)}
+                className={`shrink-0 rounded-full px-4 py-2 text-[13px] font-bold transition lg:hidden ${
+                  active ? 'bg-blue-600 text-white shadow-md shadow-blue-600/25' : 'border border-slate-200 bg-white text-slate-600 hover:border-blue-200 hover:text-blue-700'
+                }`}
+              >
+                {cat.nombre}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
-            {/* Ofertas Especiales */}
-            <div className="bg-gradient-to-br from-red-50 to-orange-50 p-5 rounded-2xl shadow-sm border border-red-100">
-              <label className="flex items-center gap-3 cursor-pointer group">
-                <div className={`w-6 h-6 rounded flex items-center justify-center transition-colors ${onlyOffers ? 'bg-red-600' : 'bg-white border border-red-200 group-hover:border-red-400'}`}>
-                  {onlyOffers && <svg className="w-4 h-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" /></svg>}
+      {/* Resumen + filtros activos */}
+      <div className="mb-5 flex flex-wrap items-center gap-2">
+        <p className="mr-2 text-sm text-slate-500" aria-live="polite">
+          <strong className="font-extrabold text-slate-950">{filteredProducts.length}</strong>{' '}
+          {filteredProducts.length === 1 ? 'producto' : 'productos'}
+        </p>
+        {activeChips.map((chip) => (
+          <span
+            key={chip.key}
+            className="inline-flex items-center gap-1.5 rounded-full border border-blue-100 bg-blue-50 py-1 pl-3 pr-1.5 text-xs font-bold text-blue-700"
+          >
+            {chip.label}
+            <button
+              onClick={chip.onRemove}
+              aria-label={`Quitar filtro ${chip.label}`}
+              className="flex h-5 w-5 items-center justify-center rounded-full bg-blue-100 text-blue-700 transition hover:bg-blue-200"
+            >
+              <X size={11} />
+            </button>
+          </span>
+        ))}
+        {activeChips.length > 1 && (
+          <button onClick={clearAll} className="text-xs font-bold text-slate-500 underline-offset-4 transition hover:text-red-600 hover:underline">
+            Limpiar todo
+          </button>
+        )}
+      </div>
+
+      {filteredProducts.length === 0 ? (
+        <div className="bento-card flex flex-col items-center border-dashed px-6 py-16 text-center">
+          <div className="mb-5 flex h-20 w-20 items-center justify-center rounded-full bg-slate-50 ring-8 ring-slate-50/60">
+            <PackageOpen size={34} className="text-slate-400" />
+          </div>
+          <h3 className="text-xl font-extrabold text-slate-950">No encontramos resultados</h3>
+          <p className="mt-2 max-w-md text-sm leading-relaxed text-slate-500">
+            Ningún producto coincide con tu búsqueda o filtros. Prueba con otras palabras o quita algunos filtros.
+          </p>
+          <button
+            onClick={clearAll}
+            className="mt-6 inline-flex items-center gap-2 rounded-xl bg-blue-600 px-6 py-3 text-sm font-bold text-white shadow-lg shadow-blue-600/25 transition hover:bg-blue-700"
+          >
+            <RotateCcw size={15} /> Limpiar filtros
+          </button>
+          <Link href="/contacto#cotizar" className="mt-4 text-xs font-bold text-slate-500 underline-offset-4 transition hover:text-blue-600 hover:underline">
+            ¿No encuentras lo que buscas? Pídenos una cotización
+          </Link>
+        </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 gap-4 min-[480px]:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+            {visibleProducts.map((producto) => (
+              <ProductCard key={producto.id} producto={producto} />
+            ))}
+          </div>
+
+          {remaining > 0 && (
+            <div className="mt-8 flex justify-center">
+              <button
+                onClick={() => setLimitState({ key: filterKey, n: limit + PAGE_SIZE })}
+                className="rounded-full border border-slate-200 bg-white px-8 py-3.5 text-sm font-bold text-slate-800 shadow-sm transition hover:-translate-y-0.5 hover:border-blue-200 hover:text-blue-700 hover:shadow-md"
+              >
+                Mostrar más productos ({remaining})
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+
+  // ── Modo embebido ──
+  if (embedded) {
+    return (
+      <div className="space-y-5">
+        {toolbar}
+        {results}
+      </div>
+    );
+  }
+
+  // ── Página completa ──
+  return (
+    <main className="min-h-screen bg-[#f4f6fb]">
+      <div className="mx-auto max-w-7xl px-4 pb-20 pt-6 sm:px-6">
+        {/* Cabecera */}
+        <header className="mb-6 flex flex-col gap-2 px-1">
+          <nav aria-label="Migas de pan" className="flex items-center gap-1.5 text-xs font-semibold text-slate-400">
+            <Link href="/" className="transition hover:text-blue-600">Inicio</Link>
+            <span>/</span>
+            <span className="text-slate-600">Catálogo</span>
+          </nav>
+          <h1 className="text-3xl font-black tracking-tight text-slate-950 sm:text-4xl">Catálogo de Productos</h1>
+          <p className="max-w-2xl text-sm text-slate-500 sm:text-base">
+            Equipos eléctricos, telecomunicaciones y seguridad de las mejores marcas. Busca, filtra y compra en línea.
+          </p>
+        </header>
+
+        <div className="mb-5">{toolbar}</div>
+
+        <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
+          {/* SIDEBAR */}
+          {hasSidebar && (
+            <aside
+              className={`w-full shrink-0 space-y-4 lg:sticky lg:top-24 lg:block lg:w-72 ${showFilters ? 'block' : 'hidden'}`}
+            >
+              {categorias.length > 0 && (
+                <div className="bento-card p-5">
+                  <h2 className="mb-3 flex items-center gap-2 text-xs font-extrabold uppercase tracking-[0.16em] text-slate-950">
+                    <Layers size={15} className="text-blue-600" /> Categorías
+                  </h2>
+                  <ul className="custom-scrollbar -mr-2 max-h-72 space-y-0.5 overflow-y-auto pr-2">
+                    {categorias.map((cat) => {
+                      const active = selectedCategories.includes(cat.id);
+                      return (
+                        <li key={cat.id}>
+                          <button
+                            onClick={() => toggleCategory(cat.id)}
+                            aria-pressed={active}
+                            className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition ${
+                              active ? 'bg-blue-50 text-blue-700' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950'
+                            }`}
+                          >
+                            <span className="flex min-w-0 items-center gap-2">
+                              {active && <Check size={14} className="shrink-0" />}
+                              <span className="truncate">{cat.nombre}</span>
+                            </span>
+                            <span className={`text-xs font-bold ${active ? 'text-blue-500' : 'text-slate-400'}`}>
+                              {categoryCounts.get(cat.id) ?? 0}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
                 </div>
-                <input type="checkbox" className="hidden" checked={onlyOffers} onChange={() => setOnlyOffers(!onlyOffers)} />
-                <span className="font-extrabold text-red-900">Ver Solo Ofertas 🔥</span>
-              </label>
-            </div>
+              )}
 
-            {/* Categorías */}
-            <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
-              <h3 className="font-bold text-slate-800 mb-4 text-sm uppercase tracking-widest flex items-center gap-2">
-                <Tag size={16} className="text-blue-500" /> Categorías
-              </h3>
-              <div className="space-y-2 max-h-60 overflow-y-auto custom-scrollbar pr-2">
-                {categorias.map(cat => (
-                  <label key={cat.id} className="flex items-center gap-3 cursor-pointer group">
-                    <div className={`w-5 h-5 rounded border flex items-center justify-center transition-colors ${selectedCategories.includes(cat.id) ? 'bg-blue-600 border-blue-600' : 'bg-white border-slate-300 group-hover:border-blue-400'}`}>
-                      {selectedCategories.includes(cat.id) && <svg className="w-3.5 h-3.5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" /></svg>}
-                    </div>
-                    <input type="checkbox" className="hidden" checked={selectedCategories.includes(cat.id)} onChange={() => toggleCategory(cat.id)} />
-                    <span className="text-sm font-medium text-slate-700 group-hover:text-slate-900">{cat.nombre}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-
-            {/* Marcas */}
-            {marcas.length > 0 && (
-              <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
-                <h3 className="font-bold text-slate-800 mb-4 text-sm uppercase tracking-widest flex items-center gap-2">
-                  <Star size={16} className="text-amber-500" /> Marcas
-                </h3>
-                <div className="space-y-2 max-h-60 overflow-y-auto custom-scrollbar pr-2">
-                  {marcas.map(marca => (
-                    <label key={marca.id} className="flex items-center gap-3 cursor-pointer group">
-                      <div className={`w-5 h-5 rounded border flex items-center justify-center transition-colors ${selectedBrands.includes(marca.id) ? 'bg-amber-500 border-amber-500' : 'bg-white border-slate-300 group-hover:border-amber-400'}`}>
-                        {selectedBrands.includes(marca.id) && <svg className="w-3.5 h-3.5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" /></svg>}
-                      </div>
-                      <input type="checkbox" className="hidden" checked={selectedBrands.includes(marca.id)} onChange={() => toggleBrand(marca.id)} />
-                      <span className="text-sm font-medium text-slate-700 group-hover:text-slate-900">{marca.nombre}</span>
-                    </label>
-                  ))}
+              {marcasConProductos.length > 0 && (
+                <div className="bento-card p-5">
+                  <h2 className="mb-3 flex items-center gap-2 text-xs font-extrabold uppercase tracking-[0.16em] text-slate-950">
+                    <Tags size={15} className="text-blue-600" /> Marcas
+                  </h2>
+                  <ul className="custom-scrollbar -mr-2 max-h-60 space-y-0.5 overflow-y-auto pr-2">
+                    {marcasConProductos.map((marca) => {
+                      const active = selectedBrands.includes(marca.id);
+                      return (
+                        <li key={marca.id}>
+                          <button
+                            onClick={() => toggleBrand(marca.id)}
+                            aria-pressed={active}
+                            className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition ${
+                              active ? 'bg-blue-50 text-blue-700' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950'
+                            }`}
+                          >
+                            <span className="flex min-w-0 items-center gap-2">
+                              {active && <Check size={14} className="shrink-0" />}
+                              <span className="truncate">{marca.nombre}</span>
+                            </span>
+                            <span className={`text-xs font-bold ${active ? 'text-blue-500' : 'text-slate-400'}`}>
+                              {brandCounts.get(marca.id) ?? 0}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
                 </div>
-              </div>
-            )}
+              )}
 
-          </aside>
-
-          {/* RESULTADOS (Panel Derecho) */}
-          <main className="flex-1">
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 mb-6 flex justify-between items-center">
-              <span className="font-medium text-slate-500 text-sm">
-                Mostrando <strong className="text-slate-900">{filteredProducts.length}</strong> productos
-              </span>
-              {/* Optional Sorting here */}
-            </div>
-
-            {filteredProducts.length === 0 ? (
-              <div className="bg-white rounded-2xl border border-slate-200 border-dashed p-16 text-center">
-                <div className="w-20 h-20 bg-slate-50 rounded-full flex items-center justify-center mx-auto mb-4">
-                  <PackageOpen size={32} className="text-slate-400" />
-                </div>
-                <h3 className="text-xl font-bold text-slate-800 mb-2">No hay resultados</h3>
-                <p className="text-slate-500 max-w-md mx-auto">
-                  No pudimos encontrar productos que coincidan con los filtros seleccionados. Intenta quitar algunos filtros para ver más resultados.
-                </p>
-                <button 
-                  onClick={() => {
-                    setSearchTerm("");
-                    setSelectedCategories([]);
-                    setSelectedBrands([]);
-                    setOnlyOffers(false);
-                  }}
-                  className="mt-6 px-6 py-2.5 bg-slate-900 text-white font-bold rounded-xl hover:bg-slate-800 transition-colors"
+              {activeChips.length > 0 && (
+                <button
+                  onClick={clearAll}
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white py-3 text-sm font-bold text-slate-600 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
                 >
-                  Limpiar todos los filtros
+                  <RotateCcw size={15} /> Limpiar filtros
                 </button>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-                {filteredProducts.map(producto => (
-                  <ProductCard key={producto.id} producto={producto} />
-                ))}
-              </div>
-            )}
-          </main>
+              )}
+            </aside>
+          )}
 
+          {results}
         </div>
       </div>
-      
-      {/* Estilos para custom scrollbar en el sidebar */}
-      <style dangerouslySetInnerHTML={{__html: `
-        .custom-scrollbar::-webkit-scrollbar {
-          width: 4px;
-        }
-        .custom-scrollbar::-webkit-scrollbar-track {
-          background: transparent;
-        }
-        .custom-scrollbar::-webkit-scrollbar-thumb {
-          background-color: #cbd5e1;
-          border-radius: 20px;
-        }
-      `}} />
-    </div>
+
+      <style>{`
+        .custom-scrollbar::-webkit-scrollbar { width: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background-color: #cbd5e1; border-radius: 20px; }
+      `}</style>
+    </main>
   );
 }

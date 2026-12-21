@@ -1,10 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
-import { ShoppingBag, Sparkles } from 'lucide-react';
-import { siteConfig } from '@/lib/constants';
+import { ShoppingBag, Check, MessageCircle, PackageX } from 'lucide-react';
+import { siteConfig, buildWhatsAppUrl } from '@/lib/constants';
 import { useCart } from '@/context/CartContext';
+import { formatPrice } from '@/lib/api';
 import WishlistButton from '@/components/WishlistButton';
 import type { Producto } from '@/types/store';
 
@@ -12,20 +13,34 @@ interface ProductCardProps {
   producto: Producto;
 }
 
+const LOW_STOCK_THRESHOLD = 5;
+
 export default function ProductCard({ producto }: ProductCardProps) {
   const { addItem } = useCart();
   const [added, setAdded] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Parseamos los precios
-  const precioBase = parseFloat(producto.precio || "0");
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  // Parseamos los precios (Prisma serializa Decimal como string)
+  const precioBase = parseFloat(producto.precio || '0');
   const precioOferta = producto.precioOferta ? parseFloat(producto.precioOferta) : null;
-  
-  // Regla de Negocio: Ocultar o Mostrar Precio
-  const { mostrarPrecio, enOferta } = producto;
-  
-  const precioFinal = enOferta && precioOferta ? precioOferta : precioBase;
+  const { mostrarPrecio, enOferta, stock } = producto;
+
+  const enOfertaActiva = enOferta && precioOferta !== null && precioOferta > 0;
+  const precioFinal = enOfertaActiva ? (precioOferta as number) : precioBase;
+  const descuento =
+    enOfertaActiva && precioBase > 0 ? Math.round((1 - (precioOferta as number) / precioBase) * 100) : 0;
+
+  const agotado = stock <= 0;
+  const ultimas = !agotado && stock <= LOW_STOCK_THRESHOLD;
 
   const handleAddToCart = () => {
+    if (agotado) return;
     addItem({
       id: producto.id,
       nombre: producto.nombre,
@@ -33,111 +48,128 @@ export default function ProductCard({ producto }: ProductCardProps) {
       imagen_url: producto.imagen_url,
     });
     setAdded(true);
-    setTimeout(() => setAdded(false), 1200);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => setAdded(false), 1400);
   };
 
-  const handleQuoteWhatsApp = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const phone = siteConfig.whatsappNumbers[0].number.replace(/\D/g, '');
-    const message = `Hola Representaciones Guerra, deseo cotizar el producto: ${producto.nombre} (SKU: ${producto.sku})`;
-    const url = `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
-    window.open(url, '_blank');
-  };
+  const quoteUrl = buildWhatsAppUrl(
+    `Hola ${siteConfig.name}, deseo cotizar el producto: ${producto.nombre} (SKU: ${producto.sku})`
+  );
 
   return (
-    <article className="group bg-white rounded-2xl border border-gray-100 shadow-sm hover:shadow-xl hover:-translate-y-1 transition-all duration-300 overflow-hidden flex flex-col relative h-full">
+    <article className="bento-card bento-card-hover group relative flex h-full flex-col overflow-hidden">
       <Link href={`/producto/${producto.id}`} className="absolute inset-0 z-0" aria-label={`Ver ${producto.nombre}`} />
 
       {/* Imagen */}
-      <div className="relative aspect-square bg-gray-50 overflow-hidden flex items-center justify-center p-4 z-10">
-        <WishlistButton productId={producto.id} />
+      <div className="pointer-events-none relative z-10 m-2 flex aspect-square items-center justify-center overflow-hidden rounded-[1.1rem] bg-gradient-to-b from-slate-50 to-slate-100/60 p-5">
+        <div className="pointer-events-auto">
+          <WishlistButton productId={producto.id} />
+        </div>
+
         {producto.imagen_url ? (
-          <img src={producto.imagen_url} alt={producto.nombre} className="object-contain w-full h-full group-hover:scale-105 transition-transform duration-500" />
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={producto.imagen_url}
+            alt={producto.nombre}
+            loading="lazy"
+            className={`h-full w-full object-contain mix-blend-multiply transition-transform duration-500 group-hover:scale-105 ${
+              agotado ? 'opacity-50 grayscale' : ''
+            }`}
+          />
         ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-gray-300">
-            <ShoppingBag size={48} strokeWidth={1} />
+          <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-slate-300">
+            <ShoppingBag size={44} strokeWidth={1.2} />
             <span className="text-xs font-medium">Sin imagen</span>
           </div>
         )}
 
         {/* Badges */}
-        <div className="absolute top-3 left-3 flex flex-col gap-2">
-          {producto.category && (
-            <div className="bg-gray-900/90 backdrop-blur-sm text-white text-[10px] font-bold px-2.5 py-1 rounded-full shadow-sm">
-              {producto.category.nombre}
-            </div>
+        <div className="absolute left-3 top-3 flex flex-col items-start gap-1.5">
+          {enOfertaActiva && (
+            <span className="rounded-full bg-red-600 px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-white shadow-md shadow-red-600/30">
+              {descuento > 0 ? `-${descuento}%` : 'Oferta'}
+            </span>
           )}
-          {enOferta && (
-            <div className="bg-red-600 shadow-lg text-white text-[10px] font-black px-2.5 py-1 rounded-full uppercase tracking-widest animate-pulse">
-              OFERTA
-            </div>
+          {ultimas && (
+            <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[10px] font-bold text-amber-800">
+              Últimas unidades
+            </span>
+          )}
+          {agotado && (
+            <span className="rounded-full bg-slate-900 px-2.5 py-1 text-[10px] font-bold text-white">Agotado</span>
           )}
         </div>
       </div>
 
       {/* Info */}
-      <div className="p-5 flex flex-col flex-grow gap-3 z-10 pointer-events-none">
+      <div className="pointer-events-none relative z-10 flex flex-grow flex-col gap-3 px-5 pb-5 pt-2">
         <div>
-          {producto.brand && (
-            <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1">{producto.brand.nombre}</p>
-          )}
-          <h3 className="font-bold text-gray-900 text-sm leading-tight line-clamp-2 mb-1 group-hover:text-blue-600 transition-colors">
+          <div className="mb-1.5 flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest">
+            {producto.brand && <span className="text-blue-600">{producto.brand.nombre}</span>}
+            {producto.brand && producto.category && <span className="text-slate-300">•</span>}
+            {producto.category && <span className="truncate text-slate-400">{producto.category.nombre}</span>}
+          </div>
+          <h3 className="line-clamp-2 text-sm font-bold leading-snug text-slate-900 transition-colors group-hover:text-blue-700">
             {producto.nombre}
           </h3>
-          <p className="text-[11px] text-gray-400 font-mono tracking-wider uppercase">SKU: {producto.sku}</p>
+          <p className="mt-1 font-mono text-[11px] uppercase tracking-wider text-slate-400">SKU: {producto.sku}</p>
         </div>
 
-        <div className="mt-auto pt-2 flex flex-col gap-3 pointer-events-auto">
-          {/* Regla: Mostrar u Ocultar Precio */}
+        <div className="pointer-events-auto mt-auto flex items-end justify-between gap-3 pt-1">
           {mostrarPrecio ? (
-            <div className="flex flex-col">
-              {enOferta && precioOferta ? (
-                <>
-                  <span className="text-xs text-gray-400 line-through font-semibold">
-                    S/ {precioBase.toLocaleString('es-PE', { minimumFractionDigits: 2 })}
-                  </span>
-                  <div className="flex items-baseline gap-1">
-                    <span className="text-xs text-red-600 font-semibold">S/</span>
-                    <span className="text-2xl font-black text-red-600 tracking-tight">
-                      {precioOferta.toLocaleString('es-PE', { minimumFractionDigits: 2 })}
-                    </span>
-                  </div>
-                </>
-              ) : (
-                <div className="flex items-baseline gap-1 mt-4">
-                  <span className="text-xs text-gray-400 font-semibold">S/</span>
-                  <span className="text-2xl font-extrabold text-blue-600 tracking-tight">
-                    {precioBase.toLocaleString('es-PE', { minimumFractionDigits: 2 })}
-                  </span>
-                </div>
+            <div className="flex min-w-0 flex-col">
+              {enOfertaActiva && (
+                <span className="text-xs font-semibold text-slate-400 line-through">S/ {formatPrice(precioBase)}</span>
               )}
+              <div className="flex items-baseline gap-1">
+                <span className={`text-xs font-bold ${enOfertaActiva ? 'text-red-600' : 'text-slate-400'}`}>S/</span>
+                <span
+                  className={`text-2xl font-black tracking-tight ${enOfertaActiva ? 'text-red-600' : 'text-slate-950'}`}
+                >
+                  {formatPrice(precioFinal)}
+                </span>
+              </div>
             </div>
           ) : (
-            <div className="py-2.5 px-3 rounded-lg text-center mt-auto">
-              {/* Spacer */}
-            </div>
+            <span className="text-xs font-semibold text-slate-400">Precio bajo cotización</span>
           )}
 
-          {/* Botones de Acción */}
           {mostrarPrecio ? (
             <button
               onClick={handleAddToCart}
-              className={`w-full py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all ${
-                added ? 'bg-green-500 text-white shadow-md' : 'bg-gray-900 text-white hover:bg-gray-800 hover:shadow-lg'
+              disabled={agotado}
+              aria-label={agotado ? 'Producto agotado' : `Añadir ${producto.nombre} al carrito`}
+              className={`flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-bold transition-all ${
+                agotado
+                  ? 'cursor-not-allowed bg-slate-100 text-slate-400'
+                  : added
+                    ? 'bg-emerald-500 text-white shadow-md shadow-emerald-500/30'
+                    : 'bg-blue-600 text-white shadow-md shadow-blue-600/25 hover:bg-blue-700 active:scale-95'
               }`}
             >
-              {added ? <><Sparkles size={16} /> ¡Añadido!</> : <><ShoppingBag size={16} /> Añadir al carrito</>}
+              {agotado ? (
+                <>
+                  <PackageX size={15} /> Agotado
+                </>
+              ) : added ? (
+                <>
+                  <Check size={15} /> Añadido
+                </>
+              ) : (
+                <>
+                  <ShoppingBag size={15} /> Añadir
+                </>
+              )}
             </button>
           ) : (
-            <button
-              onClick={handleQuoteWhatsApp}
-              className="w-full py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 bg-emerald-500 text-white hover:bg-emerald-600 hover:shadow-lg transition-all"
+            <a
+              href={quoteUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2.5 text-xs font-bold text-white shadow-md shadow-emerald-500/25 transition hover:bg-emerald-600 active:scale-95"
             >
-              <svg viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5">
-                <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51a12.8 12.8 0 0 0-.57-.01c-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 0 1-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 0 1-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 0 1 2.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0 0 12.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 0 0 5.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 0 0-3.48-8.413Z"/>
-              </svg>
-              Cotizar Precio
-            </button>
+              <MessageCircle size={15} /> Cotizar
+            </a>
           )}
         </div>
       </div>

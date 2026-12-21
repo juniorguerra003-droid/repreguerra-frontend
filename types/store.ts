@@ -9,6 +9,20 @@ export interface Categoria {
   estado?: boolean;
 }
 
+export interface Marca {
+  id: string;
+  nombre: string;
+  logo_url?: string | null;
+  estado?: boolean;
+}
+
+export interface Banner {
+  id: string;
+  titulo: string;
+  imagen_url: string;
+  enlace_opcional: string | null;
+}
+
 /**
  * Forma exacta del objeto producto que devuelve GET /api/products.
  * Nota: Prisma serializa el campo Decimal como string en JSON.

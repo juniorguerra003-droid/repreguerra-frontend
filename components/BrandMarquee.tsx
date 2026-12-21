@@ -1,71 +1,72 @@
-'use client';
+/**
+ * components/BrandMarquee.tsx
+ *
+ * Franja "Distribuidor Autorizado" con los logos de las marcas.
+ * Server Component (la animación es CSS puro). Si hay pocas marcas se muestran
+ * estáticas; si hay muchas, desfilan en un carril infinito.
+ */
 
-import React from 'react';
-
-interface Marca {
-  id: string;
-  nombre: string;
-  logo_url?: string | null;
-}
+import Link from 'next/link';
+import type { Marca } from '@/types/store';
 
 interface BrandMarqueeProps {
   marcas: Marca[];
 }
 
+function BrandItem({ marca }: { marca: Marca }) {
+  return (
+    <Link
+      href={`/catalogo?marca=${marca.id}`}
+      title={marca.nombre}
+      className="group flex h-14 w-36 shrink-0 items-center justify-center px-3 sm:w-44"
+    >
+      {marca.logo_url ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={marca.logo_url}
+          alt={marca.nombre}
+          loading="lazy"
+          className="max-h-12 w-full object-contain opacity-70 mix-blend-multiply grayscale transition duration-300 group-hover:opacity-100 group-hover:grayscale-0"
+        />
+      ) : (
+        <span className="truncate text-xl font-black italic tracking-tight text-slate-400 transition-colors group-hover:text-blue-600">
+          {marca.nombre}
+        </span>
+      )}
+    </Link>
+  );
+}
+
 export default function BrandMarquee({ marcas }: BrandMarqueeProps) {
   if (!marcas || marcas.length === 0) return null;
 
-  // Duplicamos el arreglo para que el scroll infinito se vea continuo
-  const duplicatedMarcas = [...marcas, ...marcas, ...marcas, ...marcas];
+  const isStatic = marcas.length <= 5;
+
+  // Aseguramos suficientes elementos por "mitad" para que el carril llene el ancho
+  const repeats = Math.max(1, Math.ceil(8 / marcas.length));
+  const half = Array.from({ length: repeats }).flatMap(() => marcas);
 
   return (
-    <div className="relative w-full bg-[#050f1c] border-b border-[#0f1f38] overflow-hidden flex" style={{ height: '100px' }}>
-      
-      {/* Etiqueta Izquierda Fija */}
-      <div className="absolute left-0 top-0 bottom-0 z-20 flex items-center bg-[#050f1c] px-6 md:px-10 border-r border-slate-800 shadow-[10px_0_20px_rgba(5,15,28,0.9)]">
-        <h3 className="text-white font-extrabold text-[11px] md:text-sm uppercase tracking-widest leading-snug">
-          Respaldados<br />
-          Por <span className="text-red-500">Marcas</span><br />
-          Líderes
-        </h3>
-      </div>
+    <section className="bento-card flex flex-col items-stretch gap-3 px-5 py-4 sm:px-7 md:flex-row md:items-center md:gap-8">
+      <h2 className="shrink-0 text-sm font-extrabold text-slate-900 md:border-r md:border-slate-200 md:pr-8">
+        Distribuidor Autorizado
+      </h2>
 
-      {/* Gradiente derecho para suavizar la salida */}
-      <div className="absolute right-0 top-0 bottom-0 w-24 bg-gradient-to-l from-[#050f1c] to-transparent z-10 pointer-events-none" />
-
-      {/* Contenedor Animado */}
-      <div className="flex items-center h-full ml-[160px] md:ml-[220px]">
-        <div className="flex animate-marquee hover:[animation-play-state:paused] whitespace-nowrap">
-          {duplicatedMarcas.map((marca, i) => (
-            <div key={`${marca.id}-${i}`} className="flex items-center justify-center px-4 md:px-8 shrink-0">
-              {marca.logo_url ? (
-                <div className="w-40 h-16 md:w-56 md:h-20 bg-white rounded-md shadow-sm flex items-center justify-center overflow-hidden hover:shadow-md transition-shadow">
-                  <img 
-                    src={marca.logo_url} 
-                    alt={marca.nombre} 
-                    className="w-full h-full object-contain scale-[1.3] md:scale-[1.4]" 
-                    loading="lazy"
-                  />
-                </div>
-              ) : (
-                <div className="w-32 h-14 md:w-40 md:h-16 bg-white rounded-md shadow-sm flex items-center justify-center p-2 hover:shadow-md transition-shadow">
-                  <span className="text-slate-800 font-black text-sm md:text-base tracking-wider truncate px-2">{marca.nombre}</span>
-                </div>
-              )}
-            </div>
+      {isStatic ? (
+        <div className="flex flex-1 flex-wrap items-center justify-around gap-y-2">
+          {marcas.map((m) => (
+            <BrandItem key={m.id} marca={m} />
           ))}
         </div>
-      </div>
-
-      <style>{`
-        @keyframes marquee {
-          0% { transform: translateX(-50%); }
-          100% { transform: translateX(0); }
-        }
-        .animate-marquee {
-          animation: marquee 30s linear infinite;
-        }
-      `}</style>
-    </div>
+      ) : (
+        <div className="min-w-0 flex-1 overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_6%,black_94%,transparent)]">
+          <div className="animate-brand-scroll flex w-max hover:[animation-play-state:paused]">
+            {[...half, ...half].map((m, i) => (
+              <BrandItem key={`${m.id}-${i}`} marca={m} />
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
