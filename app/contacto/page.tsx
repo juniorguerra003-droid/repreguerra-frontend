@@ -18,7 +18,7 @@ export default async function ContactoPage({
 
   return (
     <main className="bg-[#f4f6fb]">
-      <div className="mx-auto max-w-7xl px-4 pb-20 pt-8 sm:px-6">
+      <div className="mx-auto max-w-7xl px-4 pb-20 pt-8 sm:px-6 2xl:max-w-[1440px]">
         <PageHeader
           crumb="Contacto"
           eyebrow="Contacto"
@@ -28,7 +28,7 @@ export default async function ContactoPage({
 
         <div className="grid gap-5 lg:grid-cols-[1.05fr_1fr]">
           {/* Formulario */}
-          <section id="cotizar" className="bento-card scroll-mt-28 p-7 sm:p-9" aria-labelledby="cotizar-title">
+          <section id="cotizar" className="bento-card scroll-mt-36 p-7 sm:p-9" aria-labelledby="cotizar-title">
             <h2 id="cotizar-title" className="text-xl font-extrabold tracking-tight text-slate-950">
               Solicita tu Cotización
             </h2>

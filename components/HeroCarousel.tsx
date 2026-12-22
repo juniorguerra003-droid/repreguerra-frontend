@@ -3,15 +3,16 @@
 /**
  * components/HeroCarousel.tsx
  *
- * Carrusel de banners administrables (se muestra DEBAJO del Hero principal).
+ * Carrusel de banners administrables de borde a borde (se muestra DEBAJO del Hero principal).
+ *  - Ocupa el 100% del ancho sin bordes redondeados ni márgenes laterales
  *  - Auto-play cada 4 s con barra de progreso, pausa al pasar el mouse
- *  - Flechas, indicadores, teclado (con foco en el carrusel) y swipe táctil
- *  - Solo se renderiza si existen banners activos
+ *  - Controles discretos abajo a la derecha (< 1 / 2 >), teclado y swipe táctil
+ *  - Solo se renderiza si existen banners activos con imagen
  */
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
-import { ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { Banner } from '@/types/store';
 
 export type { Banner };
@@ -30,7 +31,6 @@ export default function HeroCarousel({ banners: allBanners }: HeroCarouselProps)
   const touchStartX = useRef<number | null>(null);
   const count = banners.length;
 
-  const goTo = useCallback((index: number) => setCurrent(((index % count) + count) % count), [count]);
   const next = useCallback(() => setCurrent((c) => (c + 1) % count), [count]);
   const prev = useCallback(() => setCurrent((c) => (c - 1 + count) % count), [count]);
 
@@ -75,8 +75,8 @@ export default function HeroCarousel({ banners: allBanners }: HeroCarouselProps)
         touchStartX.current = e.touches[0].clientX;
       }}
       onTouchEnd={handleTouchEnd}
-      className="group/carousel relative select-none overflow-hidden rounded-[2rem] border border-slate-200/80 bg-slate-950 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_24px_60px_-28px_rgba(15,23,42,0.35)] outline-none focus-visible:ring-4 focus-visible:ring-blue-500/30"
-      style={{ height: 'clamp(220px, 34vw, 440px)' }}
+      className="group/carousel relative w-full select-none overflow-hidden bg-slate-950 outline-none focus-visible:ring-4 focus-visible:ring-blue-500/30"
+      style={{ height: 'clamp(145px, 31vw, 540px)' }}
     >
       {/* Slides */}
       {banners.map((banner, i) => (
@@ -87,65 +87,55 @@ export default function HeroCarousel({ banners: allBanners }: HeroCarouselProps)
             i === current ? 'z-[1] opacity-100' : 'pointer-events-none z-0 opacity-0'
           }`}
         >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={banner.imagen_url}
-            alt={banner.titulo}
-            className="absolute inset-0 h-full w-full object-cover"
-            loading={i === 0 ? 'eager' : 'lazy'}
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/25 to-transparent" />
-
-          <div className="absolute inset-x-0 bottom-0 z-[2] flex flex-col items-start px-6 pb-14 sm:px-12 sm:pb-16">
-            <span className="mb-3 inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.2em] text-white backdrop-blur-md">
-              <Sparkles size={11} /> Destacado
-            </span>
-            <h2 className="max-w-2xl text-2xl font-extrabold leading-tight tracking-tight text-white sm:text-4xl">
-              {banner.titulo}
-            </h2>
-            {banner.enlace_opcional && (
-              <Link
-                href={banner.enlace_opcional}
-                className="mt-4 inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-sm font-bold text-slate-900 shadow-xl transition hover:bg-blue-50"
-              >
-                Ver más <ChevronRight size={16} />
-              </Link>
-            )}
-          </div>
+          {banner.enlace_opcional ? (
+            <Link href={banner.enlace_opcional} aria-label={banner.titulo} className="block h-full w-full">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={banner.imagen_url}
+                alt={banner.titulo}
+                className="h-full w-full object-cover"
+                loading={i === 0 ? 'eager' : 'lazy'}
+              />
+            </Link>
+          ) : (
+            /* eslint-disable-next-line @next/next/no-img-element */
+            <img
+              src={banner.imagen_url}
+              alt={banner.titulo}
+              className="h-full w-full object-cover"
+              loading={i === 0 ? 'eager' : 'lazy'}
+            />
+          )}
         </div>
       ))}
 
-      {/* Flechas */}
+      {/* Controles discretos abajo a la derecha */}
       {count > 1 && (
         <>
-          <button
-            onClick={prev}
-            aria-label="Banner anterior"
-            className="absolute left-3 top-1/2 z-20 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-slate-800 shadow-xl backdrop-blur transition hover:scale-110 hover:bg-white sm:left-5 sm:flex"
-          >
-            <ChevronLeft size={22} strokeWidth={2.5} />
-          </button>
-          <button
-            onClick={next}
-            aria-label="Siguiente banner"
-            className="absolute right-3 top-1/2 z-20 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-slate-800 shadow-xl backdrop-blur transition hover:scale-110 hover:bg-white sm:right-5 sm:flex"
-          >
-            <ChevronRight size={22} strokeWidth={2.5} />
-          </button>
-
-          {/* Indicadores */}
-          <div className="absolute bottom-5 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2">
-            {banners.map((b, i) => (
-              <button
-                key={b.id}
-                onClick={() => goTo(i)}
-                aria-label={`Ir al banner ${i + 1}`}
-                aria-current={i === current}
-                className={`h-2 rounded-full transition-all duration-300 ${
-                  i === current ? 'w-8 bg-white' : 'w-2 bg-white/50 hover:bg-white/80'
-                }`}
-              />
-            ))}
+          <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-20 sm:bottom-4">
+            <div className="mx-auto flex max-w-7xl justify-end px-3 sm:px-6 2xl:max-w-[1440px]">
+              <div className="pointer-events-auto inline-flex items-center gap-0.5 rounded-full bg-slate-950/60 px-1.5 py-0.5 text-[11px] font-bold text-white shadow-lg backdrop-blur-md sm:gap-1 sm:px-2 sm:py-1 sm:text-xs">
+                <button
+                  type="button"
+                  onClick={prev}
+                  aria-label="Banner anterior"
+                  className="flex h-6 w-6 items-center justify-center rounded-full transition hover:bg-white/20 sm:h-7 sm:w-7"
+                >
+                  <ChevronLeft size={14} strokeWidth={2.5} />
+                </button>
+                <span className="min-w-[2rem] text-center tabular-nums sm:min-w-[2.25rem]">
+                  {current + 1} / {count}
+                </span>
+                <button
+                  type="button"
+                  onClick={next}
+                  aria-label="Siguiente banner"
+                  className="flex h-6 w-6 items-center justify-center rounded-full transition hover:bg-white/20 sm:h-7 sm:w-7"
+                >
+                  <ChevronRight size={14} strokeWidth={2.5} />
+                </button>
+              </div>
+            </div>
           </div>
 
           {/* Barra de progreso */}

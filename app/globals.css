@@ -128,15 +128,15 @@ input[type="search"]::-webkit-search-decoration {
 
 @keyframes brand-scroll {
   from {
-    transform: translateX(0);
+    transform: translateX(-50%);
   }
   to {
-    transform: translateX(-50%);
+    transform: translateX(0);
   }
 }
 
 .animate-brand-scroll {
-  animation: brand-scroll 35s linear infinite;
+  animation: brand-scroll 28s linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -144,8 +144,7 @@ input[type="search"]::-webkit-search-decoration {
     scroll-behavior: auto;
   }
   .animate-fade-up,
-  .animate-float-soft,
-  .animate-brand-scroll {
+  .animate-float-soft {
     animation: none;
   }
 }

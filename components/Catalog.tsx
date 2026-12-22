@@ -388,7 +388,7 @@ export default function CatalogClient({
   // ── Página completa ──
   return (
     <main className="min-h-screen bg-[#f4f6fb]">
-      <div className="mx-auto max-w-7xl px-4 pb-20 pt-6 sm:px-6">
+      <div className="mx-auto max-w-7xl px-4 pb-20 pt-6 sm:px-6 2xl:max-w-[1440px]">
         {/* Cabecera */}
         <header className="mb-6 flex flex-col gap-2 px-1">
           <nav aria-label="Migas de pan" className="flex items-center gap-1.5 text-xs font-semibold text-slate-400">
@@ -408,7 +408,7 @@ export default function CatalogClient({
           {/* SIDEBAR */}
           {hasSidebar && (
             <aside
-              className={`w-full shrink-0 space-y-4 lg:sticky lg:top-24 lg:block lg:w-72 ${showFilters ? 'block' : 'hidden'}`}
+              className={`w-full shrink-0 space-y-4 lg:sticky lg:top-32 lg:block lg:w-72 ${showFilters ? 'block' : 'hidden'}`}
             >
               {categorias.length > 0 && (
                 <div className="bento-card p-5">

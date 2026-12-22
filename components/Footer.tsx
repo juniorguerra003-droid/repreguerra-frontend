@@ -58,7 +58,7 @@ export default function Footer() {
       <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-blue-500/60 to-transparent" />
       <div className="pointer-events-none absolute -top-32 left-1/2 h-64 w-[40rem] -translate-x-1/2 rounded-full bg-blue-600/10 blur-3xl" />
 
-      <div className="relative mx-auto max-w-7xl px-4 pb-24 pt-14 sm:px-6">
+      <div className="relative mx-auto max-w-7xl px-4 pb-24 pt-14 sm:px-6 2xl:max-w-[1440px]">
         {/* CTA superior */}
         <div className="mb-14 flex flex-col items-start justify-between gap-6 rounded-3xl border border-white/10 bg-gradient-to-br from-blue-600/20 via-slate-900 to-slate-900 p-7 sm:p-9 md:flex-row md:items-center">
           <div>

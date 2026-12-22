@@ -62,7 +62,7 @@ export default function FavoritosPage() {
 
   return (
     <main className="min-h-screen bg-gray-50 py-12 md:py-20">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 2xl:max-w-[1440px]">
         <div className="text-center mb-12">
           <span className="inline-flex items-center gap-2 text-red-500 text-xs font-bold uppercase tracking-[0.25em] mb-4 bg-red-50 px-4 py-1.5 rounded-full">
             <Heart size={12} className="fill-red-500" /> Tu lista

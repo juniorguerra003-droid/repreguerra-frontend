@@ -72,7 +72,7 @@ export default async function ProductDetailPage(props: { params: Promise<{ id: s
     <main className="bg-gray-50/50 min-h-[calc(100vh-64px)] pb-24">
       {/* ── Breadcrumbs ── */}
       <div className="bg-white border-b border-gray-200 py-3 mb-6">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 2xl:max-w-[1440px]">
           <nav aria-label="Breadcrumb" className="flex items-center text-sm font-medium text-gray-500 overflow-x-auto whitespace-nowrap pb-1">
             <Link href="/" className="hover:text-blue-600 transition flex items-center gap-1.5">
               <Home size={14} /> Inicio
@@ -93,7 +93,7 @@ export default async function ProductDetailPage(props: { params: Promise<{ id: s
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 2xl:max-w-[1440px]">
         <div className="flex flex-col lg:flex-row gap-8 items-start">
           
           {/* ── Izquierda: Imagen y Detalles (Scrollable) ── */}

@@ -47,17 +47,17 @@ export default async function LandingPage() {
   ]);
 
   const disponibles = productos.filter((p) => p.stock > 0);
-  const featured = disponibles.filter((p) => p.imagen_url).slice(0, 3);
   const ofertas = disponibles.filter((p) => p.enOferta && p.precioOferta).slice(0, 4);
 
   return (
     <main className="bg-[#f4f6fb]">
-      <div className="mx-auto max-w-7xl space-y-5 px-4 pb-20 pt-5 sm:px-6">
-        {/* 1. Hero principal */}
-        <HomeHero featured={featured} />
+      {/* 1. Hero principal (de borde a borde) */}
+      <HomeHero />
 
-        {/* 2. Banners administrables (solo si hay activos) */}
-        {banners.length > 0 && <HeroCarousel banners={banners} />}
+      {/* 2. Banners administrables (de borde a borde, solo si hay activos) */}
+      {banners.length > 0 && <HeroCarousel banners={banners} />}
+
+      <div className="mx-auto max-w-7xl space-y-5 px-4 pb-20 pt-6 sm:px-6 2xl:max-w-[1440px]">
 
         {/* 3. Distribuidor autorizado */}
         <FadeInSection>
