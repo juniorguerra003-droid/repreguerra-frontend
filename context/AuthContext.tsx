@@ -27,10 +27,20 @@ import {
 export interface ClientUser {
   id: string;
   nombre: string;
+  nombre_completo?: string;
   email: string;
   rol: string;
-  telefono?: string;
-  direccion_defecto?: string;
+  tipo_documento?: 'DNI' | 'RUC';
+  num_documento?: string;
+  telefono?: string | null;
+  direccion_defecto?: string | null;
+  distrito_ciudad?: string | null;
+  referencia_envio?: string | null;
+  mapa_lat?: number | null;
+  mapa_lng?: number | null;
+  createdAt?: string;
+  ordersCount?: number;
+  wishlistCount?: number;
 }
 
 interface AuthState {

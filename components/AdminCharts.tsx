@@ -2,125 +2,200 @@
 
 import { useState, useEffect } from 'react';
 import {
-  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Cell,
 } from 'recharts';
-import { Activity, AlertCircle } from 'lucide-react';
+import { TrendingUp, ShoppingBag } from 'lucide-react';
+import { adminFetch } from '@/lib/adminAuth';
+
+interface VentaPorDia {
+  fecha: string;
+  total: number;
+  cantidad: number;
+}
+
+interface PedidoPorEstado {
+  estado: string;
+  cantidad: number;
+}
 
 const STATE_COLORS: Record<string, string> = {
-  'PENDIENTE': '#f59e0b', // amber-500
-  'PAGADO': '#3b82f6',    // blue-500
-  'ENVIADO': '#8b5cf6',   // violet-500
-  'ENTREGADO': '#10b981', // emerald-500
-  'CANCELADO': '#ef4444', // red-500
+  PENDIENTE: '#f59e0b',
+  PROCESANDO: '#3b82f6',
+  ENVIADO: '#8b5cf6',
+  COMPLETADO: '#10b981',
+  CANCELADO: '#ef4444',
+};
+
+const STATE_LABELS: Record<string, string> = {
+  PENDIENTE: 'Pendiente',
+  PROCESANDO: 'Procesando',
+  ENVIADO: 'Enviado',
+  COMPLETADO: 'Completado',
+  CANCELADO: 'Cancelado',
 };
 
 export default function AdminCharts() {
-  const [data, setData] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+  const [ventasPorDia, setVentasPorDia] = useState<VentaPorDia[]>([]);
+  const [pedidosPorEstado, setPedidosPorEstado] = useState<PedidoPorEstado[]>([]);
+  const [cargando, setCargando] = useState(true);
 
   useEffect(() => {
     const fetchAnalytics = async () => {
       try {
-        const token = localStorage.getItem('adminToken');
-        if (!token) return;
-
-        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000'}/api/orders/admin/analytics`, {
-          headers: {
-            Authorization: `Bearer ${token}`
-          }
-        });
-
+        const res = await adminFetch('/api/orders/admin/analytics');
         if (res.ok) {
-          const json = await res.json();
-          if (json.success) {
-            setData(json.data);
+          const data = await res.json();
+          if (data.success && data.data) {
+            setVentasPorDia(data.data.ventasPorDia || []);
+            setPedidosPorEstado(data.data.pedidosPorEstado || []);
           }
         }
-      } catch (error) {
-        console.error('Error fetching analytics:', error);
+      } catch (err) {
+        console.error('Error cargando gráficos:', err);
       } finally {
-        setLoading(false);
+        setCargando(false);
       }
     };
 
     fetchAnalytics();
   }, []);
 
-  if (loading) {
+  if (cargando) {
     return (
-      <div className="h-64 bg-white rounded-2xl border border-slate-100 flex items-center justify-center">
-        <Activity className="text-slate-300 animate-pulse" size={32} />
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+        <div className="h-80 bg-white rounded-2xl border border-slate-200 animate-pulse p-6" />
+        <div className="h-80 bg-white rounded-2xl border border-slate-200 animate-pulse p-6" />
       </div>
     );
   }
 
-  if (!data || (data.ventasPorDia.length === 0 && data.pedidosPorEstado.length === 0)) {
-    return (
-      <div className="h-64 bg-white rounded-2xl border border-slate-100 flex flex-col items-center justify-center text-slate-400 gap-3">
-        <AlertCircle size={32} />
-        <p className="font-medium">No hay datos suficientes para mostrar analíticas.</p>
-      </div>
-    );
-  }
-
-  // Format dates for X axis (e.g., '2023-10-05' -> '05 Oct')
   const formatXAxis = (tickItem: string) => {
-    const date = new Date(tickItem);
-    return date.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
+    const parts = tickItem.split('-').map(Number);
+    if (parts.length === 3 && parts.every((n) => !Number.isNaN(n))) {
+      const localDate = new Date(parts[0], parts[1] - 1, parts[2]);
+      return localDate.toLocaleDateString('es-PE', { day: 'numeric', month: 'short' });
+    }
+    return tickItem;
   };
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-      {/* Gráfico 1: Ventas últimos 7 días */}
-      <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-6">
-        <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider mb-6 flex items-center gap-2">
-          <Activity size={16} className="text-blue-500" />
-          Ventas (Últimos 7 Días)
-        </h3>
-        <div className="h-[250px] w-full">
+      {/* Gráfico 1: Ingresos últimos 7 días */}
+      <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
+        <div className="flex items-center justify-between mb-6">
+          <div>
+            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <TrendingUp size={18} className="text-blue-600" />
+              Ingresos (Últimos 7 días)
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Facturación diaria en Soles (excluye pedidos cancelados)
+            </p>
+          </div>
+        </div>
+
+        <div className="h-64 w-full">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={data.ventasPorDia} margin={{ top: 5, right: 0, left: -20, bottom: 0 }}>
+            <BarChart data={ventasPorDia} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-              <XAxis dataKey="fecha" tickFormatter={formatXAxis} axisLine={false} tickLine={false} tick={{ fill: '#94a3b8', fontSize: 12 }} dy={10} />
-              <YAxis axisLine={false} tickLine={false} tick={{ fill: '#94a3b8', fontSize: 12 }} tickFormatter={(value) => `S/${value}`} />
-              <Tooltip 
-                cursor={{ fill: '#f8fafc' }}
-                contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)' }}
-                formatter={(value: any) => [`S/ ${value}`, 'Total']}
-                labelFormatter={(label: any) => formatXAxis(label)}
+              <XAxis
+                dataKey="fecha"
+                tickFormatter={formatXAxis}
+                axisLine={false}
+                tickLine={false}
+                tick={{ fill: '#64748b', fontSize: 12 }}
+                dy={8}
               />
-              <Bar dataKey="total" fill="#3b82f6" radius={[4, 4, 0, 0]} maxBarSize={40} />
+              <YAxis
+                axisLine={false}
+                tickLine={false}
+                tick={{ fill: '#64748b', fontSize: 12 }}
+                tickFormatter={(val) => `S/${val}`}
+              />
+              <Tooltip
+                cursor={{ fill: '#f8fafc' }}
+                contentStyle={{
+                  borderRadius: '12px',
+                  border: '1px solid #e2e8f0',
+                  boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.1)',
+                }}
+                formatter={(value) => [`S/ ${Number(value ?? 0).toFixed(2)}`, 'Ingresos']}
+                labelFormatter={(label) => formatXAxis(String(label))}
+              />
+              <Bar dataKey="total" fill="#2563eb" radius={[8, 8, 0, 0]} maxBarSize={44} />
             </BarChart>
           </ResponsiveContainer>
         </div>
       </div>
 
-      {/* Gráfico 2: Pedidos por Estado */}
-      <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-6">
-        <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider mb-6 flex items-center gap-2">
-          <Activity size={16} className="text-emerald-500" />
-          Estado de Pedidos
-        </h3>
-        <div className="h-[250px] w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart layout="vertical" data={data.pedidosPorEstado} margin={{ top: 5, right: 20, left: 20, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#f1f5f9" />
-              <XAxis type="number" axisLine={false} tickLine={false} tick={{ fill: '#94a3b8', fontSize: 12 }} />
-              <YAxis type="category" dataKey="estado" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 11, fontWeight: 600 }} dx={-10} width={100} />
-              <Tooltip 
-                cursor={{ fill: '#f8fafc' }}
-                contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)' }}
-                formatter={(value: any) => [value, 'Pedidos']}
-              />
-              <Bar dataKey="cantidad" radius={[0, 4, 4, 0]} barSize={24}>
-                {
-                  data.pedidosPorEstado.map((entry: any, index: number) => (
-                    <Cell key={`cell-${index}`} fill={STATE_COLORS[entry.estado] || '#cbd5e1'} />
-                  ))
-                }
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
+      {/* Gráfico 2: Pedidos por estado */}
+      <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
+        <div className="flex items-center justify-between mb-6">
+          <div>
+            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <ShoppingBag size={18} className="text-indigo-600" />
+              Pedidos por Estado (7 días)
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Distribución reciente de órdenes recibidas
+            </p>
+          </div>
+        </div>
+
+        <div className="h-64 w-full">
+          {pedidosPorEstado.length === 0 ? (
+            <div className="h-full flex items-center justify-center text-sm text-slate-400">
+              No hay pedidos registrados en los últimos 7 días.
+            </div>
+          ) : (
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={pedidosPorEstado}
+                margin={{ top: 10, right: 10, left: -20, bottom: 0 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                <XAxis
+                  dataKey="estado"
+                  tickFormatter={(v) => STATE_LABELS[v] || v}
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fill: '#64748b', fontSize: 11, fontWeight: 600 }}
+                  dy={8}
+                />
+                <YAxis
+                  allowDecimals={false}
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fill: '#64748b', fontSize: 12 }}
+                />
+                <Tooltip
+                  cursor={{ fill: '#f8fafc' }}
+                  contentStyle={{
+                    borderRadius: '12px',
+                    border: '1px solid #e2e8f0',
+                    boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.1)',
+                  }}
+                  formatter={(value) => [value ?? 0, 'Pedidos']}
+                  labelFormatter={(label) => STATE_LABELS[String(label)] || String(label)}
+                />
+                <Bar dataKey="cantidad" radius={[8, 8, 0, 0]} maxBarSize={52}>
+                  {pedidosPorEstado.map((entry, index) => (
+                    <Cell
+                      key={`cell-${index}`}
+                      fill={STATE_COLORS[entry.estado] || '#64748b'}
+                    />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          )}
         </div>
       </div>
     </div>

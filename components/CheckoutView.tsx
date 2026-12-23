@@ -352,12 +352,28 @@ export default function CheckoutView() {
     metodo_pago: 'YAPE',
   });
 
-  // Auto-completar dirección si el usuario tiene una por defecto
+  // Auto-completar dirección enriquecida (calle + distrito + referencia + pin opcional de mapa)
   useEffect(() => {
     if (user?.direccion_defecto && !form.direccion_envio) {
-      setForm((f) => ({ ...f, direccion_envio: user.direccion_defecto! }));
+      const parts = [
+        user.direccion_defecto,
+        user.distrito_ciudad,
+        user.referencia_envio ? `Ref: ${user.referencia_envio}` : null,
+        typeof user.mapa_lat === 'number' && typeof user.mapa_lng === 'number'
+          ? `Maps: https://www.google.com/maps?q=${user.mapa_lat.toFixed(6)},${user.mapa_lng.toFixed(6)}`
+          : null,
+      ].filter(Boolean);
+
+      setForm((f) => ({ ...f, direccion_envio: parts.join(' · ') }));
     }
-  }, [user?.direccion_defecto]);
+  }, [
+    user?.direccion_defecto,
+    user?.distrito_ciudad,
+    user?.referencia_envio,
+    user?.mapa_lat,
+    user?.mapa_lng,
+    form.direccion_envio,
+  ]);
 
   const [comprobanteUrl, setComprobanteUrl] = useState<string>('');
   const [isUploading, setIsUploading] = useState(false);
@@ -523,6 +539,19 @@ export default function CheckoutView() {
               {errors.direccion_envio && (
                 <p className="mt-1.5 text-xs text-red-600 flex items-center gap-1">
                   <AlertCircle size={12} /> {errors.direccion_envio}
+                </p>
+              )}
+              {typeof user?.mapa_lat === 'number' && typeof user?.mapa_lng === 'number' && (
+                <p className="mt-2 text-xs text-slate-500 flex flex-wrap items-center justify-between gap-2">
+                  <span>Ubicación precisa de mapa vinculada desde tu perfil.</span>
+                  <a
+                    href={`https://www.google.com/maps?q=${user.mapa_lat},${user.mapa_lng}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-bold text-blue-600 hover:underline"
+                  >
+                    Ver punto en Google Maps &nearr;
+                  </a>
                 </p>
               )}
             </div>

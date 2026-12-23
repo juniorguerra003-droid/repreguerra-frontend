@@ -1,93 +1,91 @@
 import React from 'react';
-import { CheckCircle, Package, Truck, Home, XCircle } from 'lucide-react';
 
 interface OrderTimelineProps {
   status: string; // 'PENDIENTE', 'PROCESANDO', 'ENVIADO', 'COMPLETADO', 'CANCELADO'
 }
 
+const STEPS = [
+  { code: '01', label: 'Pedido recibido', detail: 'Orden registrada' },
+  { code: '02', label: 'En preparación', detail: 'Validación y empaque' },
+  { code: '03', label: 'En tránsito', detail: 'Despachado de Jr. Pachitea' },
+  { code: '04', label: 'Entregado', detail: 'Recepción completada' },
+] as const;
+
 export default function OrderTimeline({ status }: OrderTimelineProps) {
   if (status === 'CANCELADO') {
     return (
-      <div className="flex items-center gap-3 p-4 bg-red-50 rounded-xl border border-red-100">
-        <XCircle className="text-red-500" size={24} />
-        <div>
-          <p className="font-bold text-red-800">Pedido Cancelado</p>
-          <p className="text-xs text-red-600">Este pedido ha sido cancelado y no será procesado.</p>
-        </div>
+      <div className="rounded-xl border border-rose-200/80 bg-rose-50/60 px-4 py-3 text-xs">
+        <span className="font-bold uppercase tracking-wider text-rose-800">Orden cancelada</span>
+        <span className="mx-2 text-rose-300">|</span>
+        <span className="text-rose-700">Este pedido fue anulado y no continúa en despacho.</span>
       </div>
     );
   }
 
-  const steps = [
-    { id: 'CONFIRMADO', label: 'Confirmado', icon: CheckCircle },
-    { id: 'EMPAQUETADO', label: 'Empaquetado', icon: Package },
-    { id: 'EN_TRANSITO', label: 'En tránsito (Saliendo de Cercado de Lima)', icon: Truck },
-    { id: 'ENTREGADO', label: 'Entregado', icon: Home },
-  ];
-
-  // Determinar el índice activo basado en el estado del backend
   let activeIndex = 0;
-  if (status === 'PENDIENTE') activeIndex = 0; // Confirmado
-  if (status === 'PROCESANDO') activeIndex = 1; // Empaquetado
-  if (status === 'ENVIADO') activeIndex = 2; // En tránsito
-  if (status === 'COMPLETADO') activeIndex = 3; // Entregado
+  if (status === 'PROCESANDO') activeIndex = 1;
+  if (status === 'ENVIADO') activeIndex = 2;
+  if (status === 'COMPLETADO') activeIndex = 3;
 
   return (
-    <div className="py-6 w-full">
-      <div className="flex flex-col md:flex-row relative justify-between items-start md:items-center w-full gap-6 md:gap-0">
-        {steps.map((step, index) => {
-          const Icon = step.icon;
-          const isCompleted = index <= activeIndex;
-          const isLast = index === steps.length - 1;
+    <div className="py-2">
+      <ol className="grid grid-cols-1 gap-4 sm:grid-cols-4 sm:gap-0">
+        {STEPS.map((step, index) => {
+          const isPast = index < activeIndex;
+          const isCurrent = index === activeIndex;
+          const isActiveOrPast = index <= activeIndex;
+          const isLast = index === STEPS.length - 1;
 
           return (
-            <div key={step.id} className="flex md:flex-col items-center relative w-full md:flex-1 group">
-              {/* Línea conectora (Desktop) */}
+            <li key={step.code} className="relative flex sm:flex-col items-start gap-3 sm:gap-2.5">
+              {/* Línea conectora horizontal en desktop */}
               {!isLast && (
-                <div 
-                  className={`hidden md:block absolute top-6 left-[50%] w-full h-[2px] -z-10 transition-colors duration-500 ${
-                    index < activeIndex ? 'bg-emerald-500' : 'bg-gray-200'
-                  }`}
-                />
-              )}
-              
-              {/* Línea conectora (Mobile) */}
-              {!isLast && (
-                <div 
-                  className={`md:hidden absolute left-6 top-10 w-[2px] h-full -z-10 transition-colors duration-500 ${
-                    index < activeIndex ? 'bg-emerald-500' : 'bg-gray-200'
-                  }`}
-                />
+                <div
+                  aria-hidden="true"
+                  className="hidden sm:block absolute top-3.5 left-7 right-2 h-[2px] bg-slate-200"
+                >
+                  <div
+                    className={`h-full bg-blue-600 transition-all duration-500 ${
+                      isPast ? 'w-full' : 'w-0'
+                    }`}
+                  />
+                </div>
               )}
 
-              {/* Icono del paso */}
-              <div 
-                className={`w-12 h-12 rounded-full flex items-center justify-center border-4 transition-all duration-500 z-10 shrink-0 ${
-                  isCompleted 
-                    ? 'bg-emerald-500 border-emerald-100 text-white shadow-md shadow-emerald-200' 
-                    : 'bg-white border-gray-100 text-gray-300'
+              {/* Nodo geométrico */}
+              <div
+                className={`relative z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-mono font-bold transition-all ${
+                  isCurrent
+                    ? 'bg-blue-600 text-white ring-4 ring-blue-600/15'
+                    : isPast
+                      ? 'bg-[#0B1E59] text-white'
+                      : 'border border-slate-300 bg-white text-slate-400'
                 }`}
               >
-                <Icon size={20} strokeWidth={isCompleted ? 2.5 : 2} />
+                {step.code}
               </div>
 
-              {/* Etiqueta */}
-              <div className="ml-4 md:ml-0 md:mt-3 md:text-center">
-                <p className={`text-sm font-bold transition-colors ${
-                  isCompleted ? 'text-gray-900' : 'text-gray-400'
-                }`}>
+              {/* Texto del paso */}
+              <div className="sm:pr-4">
+                <p
+                  className={`text-xs font-bold tracking-tight ${
+                    isActiveOrPast ? 'text-slate-900' : 'text-slate-400'
+                  }`}
+                >
                   {step.label}
                 </p>
-                {index === activeIndex && (
-                  <span className="text-xs font-semibold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full mt-1 inline-block">
-                    Estado actual
-                  </span>
-                )}
+                <p
+                  className={`text-[11px] mt-0.5 ${
+                    isCurrent ? 'font-semibold text-blue-700' : 'text-slate-400'
+                  }`}
+                >
+                  {isCurrent ? 'Etapa actual' : step.detail}
+                </p>
               </div>
-            </div>
+            </li>
           );
         })}
-      </div>
+      </ol>
     </div>
   );
 }

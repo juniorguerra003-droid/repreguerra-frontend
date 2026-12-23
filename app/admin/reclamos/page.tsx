@@ -1,17 +1,21 @@
-"use client";
-import { useState, useEffect } from "react";
-import Link from "next/link";
+'use client';
+
+import { useState, useEffect, useCallback } from 'react';
 import {
-  MessageSquareWarning,
-  ChevronLeft,
+  BookOpen,
   Eye,
   X,
-  User,
-  MapPin,
+  User as UserIcon,
   Calendar,
-  AlertCircle,
-  FileText
-} from "lucide-react";
+  FileText,
+  Search,
+  CheckCircle2,
+  Send,
+  RefreshCw,
+  MessageSquare,
+} from 'lucide-react';
+import { AdminPageHeader, AdminToastContainer, useAdminToast } from '@/components/AdminUI';
+import { adminFetch, extractApiError } from '@/lib/adminAuth';
 
 interface Complaint {
   id: string;
@@ -26,283 +30,441 @@ interface Complaint {
   tipoReclamo: string;
   detalle: string;
   pedido: string;
-  estado: string;
+  estado: 'PENDIENTE' | 'EN_PROCESO' | 'RESUELTO' | string;
   respuesta: string | null;
   createdAt: string;
 }
 
-type ComplaintStatus = "PENDIENTE" | "EN_PROCESO" | "RESUELTO";
-
-const STATUS_STYLES: Record<ComplaintStatus, string> = {
-  PENDIENTE: "bg-amber-100 text-amber-800 border-amber-200",
-  EN_PROCESO: "bg-blue-100 text-blue-800 border-blue-200",
-  RESUELTO: "bg-emerald-100 text-emerald-800 border-emerald-200",
+const STATUS_STYLES: Record<string, string> = {
+  PENDIENTE: 'bg-amber-50 text-amber-700 border-amber-200',
+  EN_PROCESO: 'bg-blue-50 text-blue-700 border-blue-200',
+  RESUELTO: 'bg-emerald-50 text-emerald-700 border-emerald-200',
 };
 
-// ─────────────────────────────────────────────
-// Modal de detalle
-// ─────────────────────────────────────────────
-
-function ComplaintDetailModal({
-  complaint,
+function ReclamoDetailModal({
+  reclamo,
   onClose,
-  onStatusChange,
+  onSave,
 }: {
-  complaint: Complaint;
+  reclamo: Complaint;
   onClose: () => void;
-  onStatusChange: (id: string, estado: string) => void;
+  onSave: (id: string, estado: string, respuesta: string) => Promise<void>;
 }) {
-  const fecha = new Date(complaint.createdAt).toLocaleDateString("es-PE", {
-    day: "2-digit",
-    month: "long",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  const [estado, setEstado] = useState(reclamo.estado);
+  const [respuesta, setRespuesta] = useState(reclamo.respuesta || '');
+  const [guardando, setGuardando] = useState(false);
 
-  return (
-    <>
-      <div onClick={onClose} className="fixed inset-0 z-40 bg-black/40 backdrop-blur-sm" />
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-        <div className="bg-white w-full max-w-2xl max-h-[90vh] rounded-2xl shadow-2xl overflow-hidden flex flex-col">
-          {/* Header */}
-          <div className="bg-slate-900 text-white px-6 py-5 flex items-center justify-between flex-shrink-0">
-            <div>
-              <p className="text-xs text-slate-400 font-semibold uppercase tracking-wide mb-0.5">
-                Hoja de Reclamación
-              </p>
-              <h2 className="font-extrabold text-lg font-mono">
-                #{complaint.id.slice(0, 8).toUpperCase()}
-              </h2>
-            </div>
-            <button
-              onClick={onClose}
-              className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition"
-            >
-              <X size={18} />
-            </button>
-          </div>
-
-          {/* Contenido */}
-          <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
-            {/* Info Consumidor */}
-            <div className="px-6 py-4 grid grid-cols-2 gap-4">
-              <div className="flex items-start gap-2 col-span-2">
-                <User size={14} className="text-slate-400 mt-0.5" />
-                <div>
-                  <p className="text-xs text-slate-400 font-semibold">Consumidor</p>
-                  <p className="text-sm font-bold text-slate-800">{complaint.nombres}</p>
-                  <p className="text-xs text-slate-500">{complaint.documento} • {complaint.email} {complaint.telefono ? `• ${complaint.telefono}` : ''}</p>
-                </div>
-              </div>
-              <div className="flex items-start gap-2 col-span-2">
-                <MapPin size={14} className="text-slate-400 mt-0.5" />
-                <div>
-                  <p className="text-xs text-slate-400 font-semibold">Domicilio</p>
-                  <p className="text-sm font-medium text-slate-800">{complaint.domicilio}</p>
-                </div>
-              </div>
-              <div className="flex items-start gap-2">
-                <Calendar size={14} className="text-slate-400 mt-0.5" />
-                <div>
-                  <p className="text-xs text-slate-400 font-semibold">Fecha de Registro</p>
-                  <p className="text-sm font-medium text-slate-800">{fecha}</p>
-                </div>
-              </div>
-            </div>
-
-            {/* Info del Bien */}
-            <div className="px-6 py-4">
-              <h3 className="text-xs font-bold text-slate-400 uppercase mb-3 flex items-center gap-2">
-                <FileText size={14} /> Bien Contratado ({complaint.tipoBien})
-              </h3>
-              <p className="text-sm text-slate-800 font-medium mb-2">{complaint.descripcionBien}</p>
-              {complaint.montoReclamado && (
-                <p className="text-sm text-slate-600">
-                  <span className="font-semibold text-slate-400">Monto reclamado: </span>
-                  S/ {parseFloat(complaint.montoReclamado).toFixed(2)}
-                </p>
-              )}
-            </div>
-
-            {/* Detalle del Reclamo */}
-            <div className="px-6 py-4 bg-slate-50">
-              <div className="mb-4">
-                <h3 className="text-xs font-bold text-slate-400 uppercase mb-2 flex items-center gap-2">
-                  <AlertCircle size={14} /> Detalle del {complaint.tipoReclamo}
-                </h3>
-                <p className="text-sm text-slate-700 whitespace-pre-wrap bg-white p-4 rounded-xl border border-slate-200">
-                  {complaint.detalle}
-                </p>
-              </div>
-              <div>
-                <h3 className="text-xs font-bold text-slate-400 uppercase mb-2">Pedido (Lo que solicita)</h3>
-                <p className="text-sm font-semibold text-blue-900 whitespace-pre-wrap bg-blue-50 p-4 rounded-xl border border-blue-100">
-                  {complaint.pedido}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Footer: Cambio de estado */}
-          <div className="px-6 py-4 border-t border-slate-100 flex items-center gap-4 flex-shrink-0">
-            <div className="flex-1">
-              <p className="text-xs text-slate-400 font-semibold mb-1">Estado de la queja</p>
-              <select
-                value={complaint.estado}
-                onChange={(e) => onStatusChange(complaint.id, e.target.value)}
-                className={`font-bold px-4 py-2 rounded-xl text-sm border-2 outline-none cursor-pointer transition ${
-                  STATUS_STYLES[complaint.estado as ComplaintStatus] ?? "bg-slate-100 text-slate-600"
-                }`}
-              >
-                {["PENDIENTE", "EN_PROCESO", "RESUELTO"].map((s) => (
-                  <option key={s} value={s}>{s.replace('_', ' ')}</option>
-                ))}
-              </select>
-            </div>
-            <button
-              onClick={onClose}
-              className="px-5 py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-sm transition"
-            >
-              Cerrar
-            </button>
-          </div>
-        </div>
-      </div>
-    </>
-  );
-}
-
-// ─────────────────────────────────────────────
-// Componente Principal
-// ─────────────────────────────────────────────
-
-export default function ReclamosAdmin() {
-  const [complaints, setComplaints] = useState<Complaint[]>([]);
-  const [cargando, setCargando] = useState(true);
-  const [error, setError] = useState("");
-  const [selectedComplaint, setSelectedComplaint] = useState<Complaint | null>(null);
-
-  useEffect(() => {
-    const cargarReclamos = async () => {
-      try {
-        const token = localStorage.getItem("adminToken") || "";
-        const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3000';
-        const res = await fetch(`${API_BASE}/api/complaints`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        const data = await res.json();
-        if (data.success) {
-          setComplaints(data.data);
-        } else {
-          setError(data.message || "Error al cargar reclamos");
-        }
-      } catch (err: any) {
-        setError("Falla de red: " + err.message);
-      } finally {
-        setCargando(false);
-      }
-    };
-    cargarReclamos();
-  }, []);
-
-  const actualizarEstado = async (id: string, nuevoEstado: string) => {
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setGuardando(true);
     try {
-      const token = localStorage.getItem("adminToken") || "";
-      const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3000';
-      const res = await fetch(`${API_BASE}/api/complaints/${id}/status`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ estado: nuevoEstado }),
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setComplaints((prev) =>
-          prev.map((c) => (c.id === id ? { ...c, estado: nuevoEstado } : c))
-        );
-        if (selectedComplaint?.id === id) {
-          setSelectedComplaint((prev) => (prev ? { ...prev, estado: nuevoEstado } : prev));
-        }
-      } else {
-        alert(`❌ Error al actualizar: ${data.message}`);
-      }
-    } catch {
-      alert("⚠️ Error de conexión.");
+      await onSave(reclamo.id, estado, respuesta);
+      onClose();
+    } finally {
+      setGuardando(false);
     }
   };
 
-  if (cargando) return <div className="min-h-screen flex items-center justify-center"><p className="animate-pulse font-bold text-blue-600">Cargando Libro de Reclamaciones...</p></div>;
-
   return (
-    <div className="min-h-screen bg-slate-50">
-      {selectedComplaint && (
-        <ComplaintDetailModal
-          complaint={selectedComplaint}
-          onClose={() => setSelectedComplaint(null)}
-          onStatusChange={actualizarEstado}
-        />
-      )}
-
-      <div className="max-w-7xl mx-auto px-6 py-8">
-        <div className="flex items-center justify-between mb-8">
-          <div>
-            <h1 className="text-3xl font-extrabold text-slate-900 flex items-center gap-3">
-              <MessageSquareWarning size={28} className="text-blue-500" />
-              Libro de Reclamaciones
-            </h1>
-            <p className="text-slate-400 text-sm mt-1">
-              Gestiona quejas y reclamos (Ley N° 29571)
-            </p>
+    <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+      <div className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl border border-slate-200 overflow-hidden max-h-[90vh] flex flex-col">
+        <div className="px-6 py-4 border-b border-slate-100 bg-slate-50 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+              <BookOpen size={19} />
+            </div>
+            <div>
+              <h2 className="text-base font-extrabold text-slate-900">
+                Hoja de Reclamación #{reclamo.id.slice(0, 8).toUpperCase()}
+              </h2>
+              <p className="text-xs text-slate-500">
+                {new Date(reclamo.createdAt).toLocaleDateString('es-PE', {
+                  day: '2-digit',
+                  month: 'long',
+                  year: 'numeric',
+                })}
+              </p>
+            </div>
           </div>
-          <Link href="/admin" className="flex items-center gap-2 bg-slate-800 hover:bg-slate-900 text-white font-bold py-2.5 px-5 rounded-xl transition text-sm">
-            <ChevronLeft size={16} /> Dashboard
-          </Link>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 rounded-xl transition-colors"
+            aria-label="Cerrar detalle"
+          >
+            <X size={20} />
+          </button>
         </div>
 
-        {error && <div className="bg-red-50 text-red-700 p-4 rounded-xl mb-6 text-sm font-bold">⚠️ {error}</div>}
+        <form onSubmit={handleSubmit} className="overflow-y-auto p-6 space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/80 space-y-1.5 text-xs">
+              <p className="font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5 mb-2">
+                <UserIcon size={13} className="text-blue-600" /> Consumidor
+              </p>
+              <p className="text-sm font-bold text-slate-900">{reclamo.nombres}</p>
+              <p className="text-slate-600">DNI/RUC: {reclamo.documento}</p>
+              <p className="text-slate-600">{reclamo.email}</p>
+              {reclamo.telefono && <p className="text-slate-600">Tel: {reclamo.telefono}</p>}
+              <p className="text-slate-600 pt-1">{reclamo.domicilio}</p>
+            </div>
 
-        <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
-          <table className="min-w-full">
+            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/80 space-y-1.5 text-xs">
+              <p className="font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5 mb-2">
+                <FileText size={13} className="text-indigo-600" /> Bien Contratado
+              </p>
+              <p className="text-sm font-bold text-slate-900">
+                {reclamo.tipoBien} · {reclamo.tipoReclamo}
+              </p>
+              <p className="text-slate-700">{reclamo.descripcionBien}</p>
+              {reclamo.montoReclamado && (
+                <p className="font-extrabold text-slate-900 pt-1">
+                  Monto: S/ {Number(reclamo.montoReclamado).toFixed(2)}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <div className="p-4 rounded-2xl border border-slate-200 bg-white">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                Detalle del reclamo o queja
+              </p>
+              <p className="text-sm text-slate-700 whitespace-pre-wrap">{reclamo.detalle}</p>
+            </div>
+
+            <div className="p-4 rounded-2xl border border-blue-100 bg-blue-50/50">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-blue-600 mb-1">
+                Pedido concreto del cliente
+              </p>
+              <p className="text-sm text-slate-800 font-medium whitespace-pre-wrap">
+                {reclamo.pedido}
+              </p>
+            </div>
+          </div>
+
+          <div className="border-t border-slate-100 pt-4 space-y-4">
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                Estado del caso
+              </label>
+              <select
+                value={estado}
+                onChange={(e) => setEstado(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-900 text-sm font-bold focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+              >
+                <option value="PENDIENTE">PENDIENTE</option>
+                <option value="EN_PROCESO">EN_PROCESO</option>
+                <option value="RESUELTO">RESUELTO</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                Respuesta oficial de la empresa
+              </label>
+              <textarea
+                rows={3}
+                value={respuesta}
+                onChange={(e) => setRespuesta(e.target.value)}
+                placeholder="Registra la solución brindada o las acciones tomadas frente al reclamo..."
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-900 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 resize-none"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2.5 rounded-xl text-sm font-bold text-slate-600 hover:bg-slate-100 transition-colors"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={guardando}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white text-sm font-bold shadow-sm transition-colors cursor-pointer"
+            >
+              <Send size={15} />
+              {guardando ? 'Guardando...' : 'Guardar resolución'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+export default function AdminReclamosPage() {
+  const [reclamos, setReclamos] = useState<Complaint[]>([]);
+  const [cargando, setCargando] = useState(true);
+  const [busqueda, setBusqueda] = useState('');
+  const [filtroEstado, setFiltroEstado] = useState('TODOS');
+  const [reclamoSeleccionado, setReclamoSeleccionado] = useState<Complaint | null>(null);
+  const [recentComplaintWhatsApp, setRecentComplaintWhatsApp] = useState<{
+    shortId: string;
+    whatsappUrl: string;
+  } | null>(null);
+  const { toasts, showToast, dismissToast } = useAdminToast();
+
+  const cargarReclamos = useCallback(async () => {
+    setCargando(true);
+    try {
+      const res = await adminFetch('/api/complaints');
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success) setReclamos(data.data || []);
+      } else if (res.status !== 401) {
+        showToast(await extractApiError(res, 'No se pudieron cargar los reclamos'), 'error');
+      }
+    } catch {
+      showToast('Error al conectar con el servidor de reclamos.', 'error');
+    } finally {
+      setCargando(false);
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    cargarReclamos();
+  }, [cargarReclamos]);
+
+  const actualizarReclamo = async (id: string, estado: string, respuesta?: string) => {
+    try {
+      const res = await adminFetch(`/api/complaints/${id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          estado,
+          ...(respuesta !== undefined && { respuesta }),
+        }),
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        const updated = data?.data;
+        setReclamos((prev) =>
+          prev.map((r) =>
+            r.id === id
+              ? {
+                  ...r,
+                  estado: updated?.estado ?? estado,
+                  respuesta: updated?.respuesta ?? respuesta ?? r.respuesta,
+                }
+              : r
+          )
+        );
+        if (data?.notification?.whatsappUrl) {
+          setRecentComplaintWhatsApp({
+            shortId: id.slice(0, 8).toUpperCase(),
+            whatsappUrl: data.notification.whatsappUrl,
+          });
+        }
+        showToast('Reclamo actualizado y notificación registrada.', 'success');
+      } else if (res.status !== 401) {
+        showToast(await extractApiError(res, 'No se pudo actualizar el reclamo'), 'error');
+      }
+    } catch {
+      showToast('Error de red al actualizar el reclamo.', 'error');
+    }
+  };
+
+  const reclamosFiltrados = reclamos.filter((r) => {
+    const matchEstado = filtroEstado === 'TODOS' || r.estado === filtroEstado;
+    const q = busqueda.trim().toLowerCase();
+    if (!q) return matchEstado;
+    const matchQuery =
+      r.nombres.toLowerCase().includes(q) ||
+      r.documento.toLowerCase().includes(q) ||
+      r.email.toLowerCase().includes(q) ||
+      r.descripcionBien.toLowerCase().includes(q);
+    return matchEstado && matchQuery;
+  });
+
+  return (
+    <div className="space-y-6">
+      <AdminPageHeader
+        badge="Atención al Cliente"
+        title="Libro de Reclamaciones"
+        description="Gestiona quejas y reclamos de clientes, registra respuestas oficiales y envía notificaciones."
+        actions={
+          <button
+            type="button"
+            onClick={cargarReclamos}
+            disabled={cargando}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 transition-colors cursor-pointer"
+          >
+            <RefreshCw size={15} className={cargando ? 'animate-spin' : ''} />
+            Actualizar
+          </button>
+        }
+      />
+
+      {recentComplaintWhatsApp && (
+        <div className="bg-emerald-950 text-emerald-50 border border-emerald-700/60 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-md">
+          <div className="text-xs sm:text-sm">
+            <p className="font-bold">
+              Respuesta oficial registrada para Reclamo #{recentComplaintWhatsApp.shortId}
+            </p>
+            <p className="text-emerald-200/90 text-xs">
+              Correo de respuesta registrado en bitácora. También puedes notificar al consumidor por WhatsApp:
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={recentComplaintWhatsApp.whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold"
+            >
+              <MessageSquare size={14} />
+              Enviar respuesta por WhatsApp
+            </a>
+            <button
+              type="button"
+              onClick={() => setRecentComplaintWhatsApp(null)}
+              className="p-1.5 text-emerald-300 hover:text-white"
+              aria-label="Cerrar aviso"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+        <div className="relative">
+          <Search
+            size={18}
+            className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+          />
+          <input
+            type="text"
+            placeholder="Buscar por nombre, DNI/RUC, correo o producto..."
+            value={busqueda}
+            onChange={(e) => setBusqueda(e.target.value)}
+            className="w-full pl-11 pr-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-900 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+          />
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {['TODOS', 'PENDIENTE', 'EN_PROCESO', 'RESUELTO'].map((st) => {
+            const count =
+              st === 'TODOS'
+                ? reclamos.length
+                : reclamos.filter((r) => r.estado === st).length;
+            const active = filtroEstado === st;
+            return (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setFiltroEstado(st)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {st} ({count})
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="bg-slate-900 text-white">
-                {["ID", "Fecha", "Cliente", "Tipo", "Estado", "Acción"].map((h) => (
-                  <th key={h} className="px-5 py-3.5 text-left text-xs font-bold uppercase tracking-wider">{h}</th>
-                ))}
+              <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                <th className="px-6 py-3.5">Consumidor</th>
+                <th className="px-6 py-3.5">Tipo / Bien</th>
+                <th className="px-6 py-3.5">Fecha</th>
+                <th className="px-6 py-3.5">Estado</th>
+                <th className="px-6 py-3.5 text-right">Acciones</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
-              {complaints.length === 0 ? (
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {cargando ? (
                 <tr>
-                  <td colSpan={6} className="p-10 text-center text-slate-400 font-medium">No hay reclamos registrados.</td>
+                  <td colSpan={5} className="px-6 py-12 text-center text-slate-500">
+                    Cargando reclamos...
+                  </td>
+                </tr>
+              ) : reclamosFiltrados.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-6 py-12 text-center text-slate-500">
+                    No hay reclamos que coincidan con los filtros.
+                  </td>
                 </tr>
               ) : (
-                complaints.map((c) => (
-                  <tr key={c.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="px-5 py-4 text-sm font-mono font-bold text-slate-900">#{c.id.slice(0, 6).toUpperCase()}</td>
-                    <td className="px-5 py-4 text-sm text-slate-500">{new Date(c.createdAt).toLocaleDateString("es-PE")}</td>
-                    <td className="px-5 py-4 text-sm font-semibold text-slate-700">{c.nombres}</td>
-                    <td className="px-5 py-4 text-sm">
-                      <span className={`px-2.5 py-1 rounded-md text-xs font-bold ${c.tipoReclamo === 'RECLAMO' ? 'bg-orange-100 text-orange-700' : 'bg-yellow-100 text-yellow-700'}`}>
-                        {c.tipoReclamo}
+                reclamosFiltrados.map((r) => (
+                  <tr key={r.id} className="hover:bg-slate-50/80 transition-colors">
+                    <td className="px-6 py-4">
+                      <p className="font-bold text-slate-900">{r.nombres}</p>
+                      <p className="text-xs text-slate-500">
+                        {r.documento} · {r.email}
+                      </p>
+                      {r.respuesta && (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 mt-1">
+                          <CheckCircle2 size={12} /> Respondido
+                        </span>
+                      )}
+                    </td>
+
+                    <td className="px-6 py-4">
+                      <span
+                        className={`inline-block text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-md mb-1 ${
+                          r.tipoReclamo === 'RECLAMO'
+                            ? 'bg-rose-100 text-rose-700'
+                            : 'bg-amber-100 text-amber-700'
+                        }`}
+                      >
+                        {r.tipoReclamo}
+                      </span>
+                      <p className="text-xs text-slate-700 font-medium line-clamp-1 max-w-xs">
+                        {r.descripcionBien}
+                      </p>
+                    </td>
+
+                    <td className="px-6 py-4 text-xs text-slate-500">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Calendar size={13} />
+                        {new Date(r.createdAt).toLocaleDateString('es-PE', {
+                          day: '2-digit',
+                          month: 'short',
+                          year: 'numeric',
+                        })}
                       </span>
                     </td>
-                    <td className="px-5 py-4">
+
+                    <td className="px-6 py-4">
                       <select
-                        value={c.estado}
-                        onChange={(e) => actualizarEstado(c.id, e.target.value)}
-                        className={`font-bold px-3 py-1.5 rounded-xl text-xs border-2 outline-none cursor-pointer ${STATUS_STYLES[c.estado as ComplaintStatus]}`}
+                        value={r.estado}
+                        onChange={(e) => actualizarReclamo(r.id, e.target.value)}
+                        className={`text-xs font-bold rounded-xl px-3 py-1.5 border outline-none cursor-pointer ${
+                          STATUS_STYLES[r.estado] ||
+                          'bg-slate-100 text-slate-700 border-slate-200'
+                        }`}
                       >
-                        {["PENDIENTE", "EN_PROCESO", "RESUELTO"].map((s) => (
-                          <option key={s} value={s}>{s.replace('_', ' ')}</option>
-                        ))}
+                        <option value="PENDIENTE" className="bg-white text-slate-900">
+                          PENDIENTE
+                        </option>
+                        <option value="EN_PROCESO" className="bg-white text-slate-900">
+                          EN_PROCESO
+                        </option>
+                        <option value="RESUELTO" className="bg-white text-slate-900">
+                          RESUELTO
+                        </option>
                       </select>
                     </td>
-                    <td className="px-5 py-4">
-                      <button onClick={() => setSelectedComplaint(c)} className="flex items-center gap-1.5 text-blue-600 hover:text-blue-800 font-bold text-xs bg-blue-50 px-3 py-1.5 rounded-lg transition">
-                        <Eye size={13} /> Leer
+
+                    <td className="px-6 py-4 text-right">
+                      <button
+                        type="button"
+                        onClick={() => setReclamoSeleccionado(r)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold transition-colors cursor-pointer"
+                      >
+                        <Eye size={14} /> Atender
                       </button>
                     </td>
                   </tr>
@@ -312,6 +474,18 @@ export default function ReclamosAdmin() {
           </table>
         </div>
       </div>
+
+      {reclamoSeleccionado && (
+        <ReclamoDetailModal
+          reclamo={reclamoSeleccionado}
+          onClose={() => setReclamoSeleccionado(null)}
+          onSave={async (id, estado, respuesta) => {
+            await actualizarReclamo(id, estado, respuesta);
+          }}
+        />
+      )}
+
+      <AdminToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }

@@ -2,24 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
-import {
-  Package,
-  ChevronLeft,
-  Clock,
-  CheckCircle2,
-  XCircle,
-  Truck,
-  Loader2,
-  AlertCircle,
-  RefreshCw,
-  ShoppingBag,
-  Receipt,
-  CalendarDays,
-  MapPin,
-  CreditCard,
-  ChevronDown,
-  ChevronUp,
-} from 'lucide-react';
+import { ArrowUpRight, ChevronDown } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import OrderTimeline from '@/components/OrderTimeline';
 
@@ -52,6 +35,10 @@ interface Order {
   createdAt: string;
   orderItems: OrderItem[];
   payment: Payment | null;
+  invoice?: {
+    tipo: string;
+    numeroCompleto: string;
+  } | null;
 }
 
 type OrderStatus =
@@ -61,196 +48,331 @@ type OrderStatus =
   | 'COMPLETADO'
   | 'CANCELADO';
 
+type FilterTab = 'TODOS' | 'EN_CURSO' | 'COMPLETADOS';
+
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3000';
 
 // ─────────────────────────────────────────────
-// Helpers de UI
+// Estado tipográfico limpio (sin iconos genéricos)
 // ─────────────────────────────────────────────
 
-const STATUS_CONFIG: Record<
+const STATUS_STYLE: Record<
   OrderStatus,
-  { label: string; color: string; icon: React.ReactNode }
+  { label: string; dot: string; pill: string }
 > = {
   PENDIENTE: {
-    label: 'Pendiente',
-    color: 'bg-amber-100 text-amber-800 border-amber-200',
-    icon: <Clock size={12} />,
+    label: 'Pendiente de validación',
+    dot: 'bg-amber-500',
+    pill: 'bg-amber-50/90 text-amber-900 border-amber-200/80',
   },
   PROCESANDO: {
-    label: 'Procesando',
-    color: 'bg-blue-100 text-blue-800 border-blue-200',
-    icon: <Loader2 size={12} className="animate-spin" />,
+    label: 'En preparación',
+    dot: 'bg-blue-600',
+    pill: 'bg-blue-50/90 text-blue-900 border-blue-200/80',
   },
   ENVIADO: {
-    label: 'Enviado',
-    color: 'bg-indigo-100 text-indigo-800 border-indigo-200',
-    icon: <Truck size={12} />,
+    label: 'En tránsito',
+    dot: 'bg-indigo-600',
+    pill: 'bg-indigo-50/90 text-indigo-900 border-indigo-200/80',
   },
   COMPLETADO: {
-    label: 'Completado',
-    color: 'bg-emerald-100 text-emerald-800 border-emerald-200',
-    icon: <CheckCircle2 size={12} />,
+    label: 'Entregado',
+    dot: 'bg-emerald-600',
+    pill: 'bg-emerald-50/90 text-emerald-900 border-emerald-200/80',
   },
   CANCELADO: {
     label: 'Cancelado',
-    color: 'bg-red-100 text-red-800 border-red-200',
-    icon: <XCircle size={12} />,
+    dot: 'bg-rose-500',
+    pill: 'bg-rose-50/90 text-rose-900 border-rose-200/80',
   },
 };
 
-function StatusBadge({ status }: { status: string }) {
-  const cfg = STATUS_CONFIG[status as OrderStatus] ?? {
+function StatusPill({ status }: { status: string }) {
+  const cfg = STATUS_STYLE[status as OrderStatus] ?? {
     label: status,
-    color: 'bg-gray-100 text-gray-600 border-gray-200',
-    icon: null,
+    dot: 'bg-slate-400',
+    pill: 'bg-slate-100 text-slate-700 border-slate-200',
   };
+
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${cfg.color}`}
+      className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold tracking-tight ${cfg.pill}`}
     >
-      {cfg.icon}
+      <span className={`h-1.5 w-1.5 rounded-full ${cfg.dot}`} />
       {cfg.label}
     </span>
   );
 }
 
 // ─────────────────────────────────────────────
-// Tarjeta de pedido individual
+// Tarjeta comercial de pedido
 // ─────────────────────────────────────────────
 
-function OrderCard({ order }: { order: Order }) {
+function OrderCard({ order, token }: { order: Order; token: string | null }) {
   const [expanded, setExpanded] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+
   const total = parseFloat(order.total);
   const shortId = order.id.slice(0, 8).toUpperCase();
   const fecha = new Date(order.createdAt).toLocaleDateString('es-PE', {
     day: '2-digit',
-    month: 'long',
+    month: 'short',
     year: 'numeric',
   });
 
+  const firstItem = order.orderItems[0];
+  const extraCount = Math.max(0, order.orderItems.length - 1);
+  const totalUnits = order.orderItems.reduce((acc, it) => acc + it.cantidad, 0);
+
+  const handleOpenPdf = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!token) return;
+    setDownloadingPdf(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/orders/${order.id}/invoice/pdf`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        window.open(url, '_blank', 'noopener,noreferrer');
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+      }
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
   return (
-    <article className="bg-white border border-gray-100 rounded-2xl shadow-sm overflow-hidden transition-all hover:shadow-md">
-      {/* Header de la tarjeta */}
-      <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center flex-shrink-0">
-            <Package size={18} className="text-blue-500" />
-          </div>
+    <article className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03),0_12px_28px_-18px_rgba(15,23,42,0.12)] transition-colors hover:border-slate-300">
+      {/* Cabecera técnica tipo orden de compra */}
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 bg-slate-50/75 px-5 py-3 sm:px-6">
+        <div className="flex flex-wrap items-center gap-x-7 gap-y-2">
           <div>
-            <p className="font-extrabold text-gray-900 text-sm font-mono">#{shortId}</p>
-            <p className="text-xs text-gray-400 flex items-center gap-1 mt-0.5">
-              <CalendarDays size={11} /> {fecha}
+            <p className="text-[10px] font-bold uppercase tracking-[0.15em] text-slate-400">
+              N° Orden
             </p>
+            <p className="font-mono text-xs font-extrabold text-slate-900">#{shortId}</p>
           </div>
-        </div>
 
-        <div className="flex items-center gap-4 sm:gap-6">
-          <div className="text-right">
-            <p className="text-xs text-gray-400 font-semibold">Total</p>
-            <p className="font-extrabold text-gray-900 tabular-nums">
-              S/ {total.toLocaleString('es-PE', { minimumFractionDigits: 2 })}
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-[0.15em] text-slate-400">
+              Fecha
             </p>
-          </div>
-          <StatusBadge status={order.estado_pedido} />
-          <button
-            onClick={() => setExpanded(!expanded)}
-            aria-label={expanded ? 'Contraer detalles' : 'Ver detalles'}
-            className="w-8 h-8 rounded-full bg-gray-50 hover:bg-gray-100 flex items-center justify-center transition text-gray-500"
-          >
-            {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-          </button>
-        </div>
-      </div>
-
-      {/* Detalles expandibles */}
-      {expanded && (
-        <div className="border-t border-gray-100 bg-gray-50/50">
-          
-          {/* Trazabilidad (Timeline) */}
-          <div className="px-5 py-2 border-b border-gray-100 bg-white">
-            <OrderTimeline status={order.estado_pedido} />
+            <p className="text-xs font-semibold text-slate-700">{fecha}</p>
           </div>
 
-          {/* Info de envío y pago */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 px-5 py-4 border-b border-gray-100">
-            <div className="flex items-start gap-2.5">
-              <MapPin size={15} className="text-gray-400 mt-0.5 flex-shrink-0" />
-              <div>
-                <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-0.5">
-                  Dirección de envío
-                </p>
-                <p className="text-sm text-gray-800 font-medium">{order.direccion_envio}</p>
-              </div>
-            </div>
-            {order.payment && (
-              <div className="flex items-start gap-2.5">
-                <CreditCard size={15} className="text-gray-400 mt-0.5 flex-shrink-0" />
-                <div>
-                  <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-0.5">
-                    Método de pago
-                  </p>
-                  <p className="text-sm text-gray-800 font-medium">{order.payment.metodo_pago}</p>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Comprobante (si existe) */}
-          {order.payment?.comprobante_url && (
-            <div className="px-5 py-3 border-b border-gray-100">
-              <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-2">
-                Comprobante de pago
+          {order.payment?.metodo_pago && (
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-[0.15em] text-slate-400">
+                Medio de pago
               </p>
-              <a
-                href={order.payment.comprobante_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-block"
-              >
-                <img
-                  src={order.payment.comprobante_url}
-                  alt="Comprobante de pago"
-                  className="h-32 w-auto rounded-xl border border-gray-200 object-cover hover:opacity-90 transition shadow-sm"
-                />
-              </a>
+              <p className="text-xs font-semibold text-slate-700">{order.payment.metodo_pago}</p>
             </div>
           )}
 
-          {/* Lista de productos */}
-          <div className="px-5 py-3 space-y-3">
-            <p className="text-xs font-bold text-gray-500 uppercase tracking-wide">
-              Productos ({order.orderItems.length})
+          {order.invoice && (
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-[0.15em] text-slate-400">
+                Comprobante
+              </p>
+              <p className="font-mono text-xs font-bold text-[#0B1E59]">
+                {order.invoice.numeroCompleto}
+              </p>
+            </div>
+          )}
+        </div>
+
+        <StatusPill status={order.estado_pedido} />
+      </div>
+
+      {/* Cuerpo principal con foto real del producto comprado */}
+      <div
+        onClick={() => setExpanded(!expanded)}
+        className="cursor-pointer px-5 py-4 sm:px-6 sm:py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+      >
+        <div className="flex items-center gap-4 min-w-0">
+          <div className="relative h-16 w-16 shrink-0 rounded-xl border border-slate-200/80 bg-[#f8fafc] p-2 flex items-center justify-center">
+            {firstItem?.product?.imagen_url ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={firstItem.product.imagen_url}
+                alt={firstItem.product.nombre}
+                className="h-full w-full object-contain mix-blend-multiply"
+              />
+            ) : (
+              <span className="font-mono text-xs font-black tracking-tighter text-slate-300">
+                RG
+              </span>
+            )}
+            {extraCount > 0 && (
+              <span className="absolute -bottom-1.5 -right-1.5 rounded-md bg-[#0B1E59] px-1.5 py-0.5 text-[10px] font-bold text-white shadow-sm">
+                +{extraCount}
+              </span>
+            )}
+          </div>
+
+          <div className="min-w-0">
+            <p className="truncate text-sm sm:text-[15px] font-bold text-slate-900">
+              {firstItem?.product?.nombre || `Pedido #${shortId}`}
             </p>
-            {order.orderItems.map((item) => (
-              <div key={item.id} className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-lg bg-white border border-gray-100 flex items-center justify-center flex-shrink-0 overflow-hidden">
-                  {item.product.imagen_url ? (
-                    <img
-                      src={item.product.imagen_url}
-                      alt={item.product.nombre}
-                      className="object-contain w-full h-full p-0.5"
-                    />
-                  ) : (
-                    <ShoppingBag size={16} className="text-gray-300" />
-                  )}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-semibold text-gray-800 line-clamp-1">
-                    {item.product.nombre}
-                  </p>
-                  <p className="text-xs text-gray-400 font-mono">{item.product.sku}</p>
-                </div>
-                <div className="text-right flex-shrink-0">
-                  <p className="text-xs text-gray-400">{item.cantidad} ud.</p>
-                  <p className="text-sm font-extrabold text-gray-900 tabular-nums">
+            <p className="mt-0.5 text-xs text-slate-500 truncate">
+              {extraCount > 0
+                ? `y ${extraCount} producto${extraCount > 1 ? 's' : ''} adicional${extraCount > 1 ? 'es' : ''} · ${totalUnits} unidades en total`
+                : `${totalUnits} unidad${totalUnits !== 1 ? 'es' : ''}${
+                    firstItem?.product?.sku ? ` · SKU ${firstItem.product.sku}` : ''
+                  }`}
+            </p>
+            <p className="mt-1 text-xs text-slate-400 truncate">
+              Entrega: <span className="text-slate-600">{order.direccion_envio}</span>
+            </p>
+          </div>
+        </div>
+
+        {/* Importe y acciones limpias */}
+        <div className="flex items-center justify-between sm:justify-end gap-5 border-t border-slate-100 pt-3 sm:border-t-0 sm:pt-0 shrink-0">
+          <div className="sm:text-right">
+            <p className="text-[10px] font-bold uppercase tracking-[0.15em] text-slate-400">
+              Importe total
+            </p>
+            <p className="text-base sm:text-lg font-black text-slate-950 tabular-nums">
+              S/ {total.toLocaleString('es-PE', { minimumFractionDigits: 2 })}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {order.estado_pedido !== 'CANCELADO' && (
+              <button
+                type="button"
+                disabled={downloadingPdf}
+                onClick={handleOpenPdf}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 transition hover:border-blue-300 hover:text-blue-700 disabled:opacity-50 cursor-pointer"
+              >
+                {downloadingPdf ? 'Abriendo...' : 'PDF'}
+                <ArrowUpRight size={13} />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setExpanded(!expanded);
+              }}
+              aria-expanded={expanded}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 px-3.5 py-2 text-xs font-bold text-slate-700 transition cursor-pointer"
+            >
+              <span>{expanded ? 'Ocultar' : 'Detalle'}</span>
+              <ChevronDown
+                size={14}
+                className={`transition-transform duration-200 ${expanded ? 'rotate-180' : ''}`}
+              />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Panel desplegable de trazabilidad y desglose */}
+      {expanded && (
+        <div className="border-t border-slate-100 bg-[#fafbfd] px-5 py-5 sm:px-6 space-y-5">
+          {/* Progreso del despacho */}
+          <div className="rounded-xl border border-slate-200/80 bg-white p-4 sm:px-6">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] font-extrabold uppercase tracking-[0.16em] text-slate-400">
+                Estado del despacho
+              </p>
+              {order.estado_pedido !== 'CANCELADO' && (
+                <button
+                  type="button"
+                  disabled={downloadingPdf}
+                  onClick={handleOpenPdf}
+                  className="inline-flex items-center gap-1 text-xs font-bold text-blue-700 hover:text-blue-900 cursor-pointer"
+                >
+                  {downloadingPdf
+                    ? 'Generando documento...'
+                    : order.invoice
+                      ? `Descargar comprobante ${order.invoice.numeroCompleto} (PDF)`
+                      : 'Descargar comprobante electrónico (PDF)'}
+                  <ArrowUpRight size={13} />
+                </button>
+              )}
+            </div>
+            <OrderTimeline status={order.estado_pedido} />
+          </div>
+
+          {/* Desglose de artículos y dirección */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            <div className="lg:col-span-8 rounded-xl border border-slate-200/80 bg-white divide-y divide-slate-100">
+              {order.orderItems.map((item) => (
+                <div key={item.id} className="flex items-center justify-between gap-4 p-3.5">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="h-11 w-11 shrink-0 rounded-lg border border-slate-100 bg-slate-50 p-1 flex items-center justify-center">
+                      {item.product.imagen_url ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={item.product.imagen_url}
+                          alt={item.product.nombre}
+                          className="h-full w-full object-contain mix-blend-multiply"
+                        />
+                      ) : (
+                        <span className="font-mono text-[10px] font-bold text-slate-300">RG</span>
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-slate-900">
+                        {item.product.nombre}
+                      </p>
+                      <p className="font-mono text-[11px] text-slate-400">
+                        SKU {item.product.sku} · {item.cantidad} x S/{' '}
+                        {parseFloat(item.precio_unitario).toFixed(2)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <p className="text-sm font-bold text-slate-900 tabular-nums shrink-0">
                     S/{' '}
                     {(parseFloat(item.precio_unitario) * item.cantidad).toLocaleString('es-PE', {
                       minimumFractionDigits: 2,
                     })}
                   </p>
                 </div>
+              ))}
+            </div>
+
+            <div className="lg:col-span-4 rounded-xl border border-slate-200/80 bg-white p-4 flex flex-col justify-between gap-3 text-xs">
+              <div className="space-y-2.5">
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-[0.15em] text-slate-400">
+                    Dirección de entrega
+                  </p>
+                  <p className="mt-1 font-semibold text-slate-800 leading-relaxed">
+                    {order.direccion_envio}
+                  </p>
+                </div>
+
+                {order.payment && (
+                  <div className="pt-2 border-t border-slate-100">
+                    <p className="text-[10px] font-bold uppercase tracking-[0.15em] text-slate-400">
+                      Información de pago
+                    </p>
+                    <p className="mt-1 font-semibold text-slate-800">
+                      {order.payment.metodo_pago} · {order.payment.estado_pago}
+                    </p>
+                  </div>
+                )}
               </div>
-            ))}
+
+              {order.payment?.comprobante_url && (
+                <a
+                  href={order.payment.comprobante_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-bold text-blue-700 hover:text-blue-900 pt-2 border-t border-slate-100"
+                >
+                  Ver constancia de pago enviada <ArrowUpRight size={13} />
+                </a>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -259,7 +381,7 @@ function OrderCard({ order }: { order: Order }) {
 }
 
 // ─────────────────────────────────────────────
-// Componente principal: MisPedidosView
+// Vista principal: MisPedidosView
 // ─────────────────────────────────────────────
 
 export default function MisPedidosView() {
@@ -267,13 +389,14 @@ export default function MisPedidosView() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState<FilterTab>('TODOS');
 
   async function fetchOrders() {
     setLoading(true);
     setError(null);
     try {
       if (!token) {
-        setError('Debes iniciar sesión para ver tu historial de pedidos.');
+        setError('Inicia sesión con tu cuenta para consultar tus compras y comprobantes.');
         return;
       }
 
@@ -285,9 +408,9 @@ export default function MisPedidosView() {
 
       if (!res.ok || !data.success) {
         if (res.status === 401 || res.status === 403) {
-          setError('Tu sesión ha expirado. Por favor vuelve a iniciar sesión.');
+          setError('Tu sesión expiró. Vuelve a ingresar para ver tus pedidos.');
         } else {
-          setError(data.message ?? 'Error al cargar tus pedidos.');
+          setError(data.message ?? 'No pudimos cargar tus pedidos en este momento.');
         }
         return;
       }
@@ -301,99 +424,162 @@ export default function MisPedidosView() {
   }
 
   useEffect(() => {
-    // Solo buscar cuando el contexto ya se hidrató
     if (isHydrated) fetchOrders();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isHydrated, token]);
-
-  // ── Estados de carga / error ─────────────────
 
   if (loading) {
     return (
-      <div className="min-h-[60vh] flex flex-col items-center justify-center gap-4 text-gray-400">
-        <Loader2 size={40} className="animate-spin text-blue-500" />
-        <p className="font-semibold">Cargando tu historial…</p>
+      <div className="mx-auto max-w-5xl px-4 sm:px-6 pt-12 pb-24 space-y-4">
+        <div className="h-6 w-40 rounded bg-slate-200/70 animate-pulse" />
+        <div className="h-10 w-64 rounded bg-slate-200/70 animate-pulse mb-8" />
+        {[1, 2, 3].map((n) => (
+          <div
+            key={n}
+            className="h-32 rounded-2xl border border-slate-200/80 bg-white/80 animate-pulse"
+          />
+        ))}
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="min-h-[60vh] flex flex-col items-center justify-center gap-5 px-4 text-center">
-        <div className="w-16 h-16 rounded-full bg-red-50 flex items-center justify-center">
-          <AlertCircle size={32} className="text-red-400" />
-        </div>
-        <div>
-          <p className="font-extrabold text-gray-900 text-lg mb-1">Acceso restringido</p>
-          <p className="text-gray-500 text-sm max-w-xs">{error}</p>
-        </div>
-        <div className="flex gap-3">
-          <button
-            onClick={fetchOrders}
-            className="flex items-center gap-2 text-sm font-bold text-blue-600 hover:underline"
-          >
-            <RefreshCw size={14} /> Reintentar
-          </button>
-          <Link
-            href="/"
-            className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-5 py-2.5 rounded-xl text-sm transition"
-          >
-            Ir al catálogo
-          </Link>
+      <div className="min-h-[58vh] flex items-center justify-center px-4">
+        <div className="max-w-md w-full rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
+          <p className="inline-flex items-center gap-2.5 text-[11px] font-extrabold uppercase tracking-[0.2em] text-blue-700">
+            <span className="h-[2px] w-5 rounded-full bg-blue-600" />
+            Mi cuenta
+          </p>
+          <h1 className="mt-3 text-2xl font-black tracking-tight text-slate-950">
+            Consulta tus pedidos
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-slate-600">{error}</p>
+          <div className="mt-6 flex flex-wrap gap-3">
+            <Link
+              href="/login"
+              className="rounded-xl bg-blue-600 hover:bg-blue-700 px-5 py-2.5 text-sm font-bold text-white transition"
+            >
+              Iniciar sesión
+            </Link>
+            <Link
+              href="/catalogo"
+              className="rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-5 py-2.5 text-sm font-bold text-slate-700 transition"
+            >
+              Explorar catálogo
+            </Link>
+          </div>
         </div>
       </div>
     );
   }
 
-  // ── Lista de pedidos ─────────────────────────
+  const enCursoOrders = orders.filter((o) =>
+    ['PENDIENTE', 'PROCESANDO', 'ENVIADO'].includes(o.estado_pedido)
+  );
+  const completadosOrders = orders.filter((o) => o.estado_pedido === 'COMPLETADO');
+
+  const visibleOrders =
+    filter === 'EN_CURSO'
+      ? enCursoOrders
+      : filter === 'COMPLETADOS'
+        ? completadosOrders
+        : orders;
 
   return (
-    <div className="max-w-3xl mx-auto px-4 sm:px-6 py-10 md:py-14">
-      {/* Cabecera */}
-      <div className="flex items-center justify-between mb-8">
+    <div className="mx-auto max-w-5xl px-4 sm:px-6 pt-10 pb-24">
+      {/* Cabecera editorial (mismo lenguaje que HomeHero, sin iconos genéricos) */}
+      <header className="mb-8 flex flex-col gap-5 border-b border-slate-200/80 pb-6 md:flex-row md:items-end md:justify-between">
         <div>
-          <div className="flex items-center gap-2 text-sm text-gray-400 mb-2">
-            <Link href="/" className="hover:text-blue-600 font-semibold flex items-center gap-1 transition">
-              <ChevronLeft size={15} /> Catálogo
-            </Link>
-            <span>/</span>
-            <span className="text-gray-700 font-semibold">Mis Pedidos</span>
-          </div>
-          <h1 className="text-3xl font-extrabold text-gray-900 tracking-tight flex items-center gap-3">
-            <Receipt size={28} className="text-blue-500" />
+          <p className="inline-flex items-center gap-3 text-[11px] font-extrabold uppercase tracking-[0.2em] text-blue-700">
+            <span className="h-[2px] w-6 rounded-full bg-blue-600" />
+            Historial de compras
+          </p>
+          <h1 className="mt-2.5 text-3xl sm:text-4xl font-black tracking-tight text-[#0B1E59]">
             Mis Pedidos
           </h1>
-          <p className="text-gray-500 mt-1 text-sm">
-            {orders.length} pedido{orders.length !== 1 ? 's' : ''} registrado{orders.length !== 1 ? 's' : ''}
+          <p className="mt-1.5 text-sm text-slate-600">
+            Consulta el estado de tus compras y descarga tus comprobantes electrónicos en PDF.
           </p>
         </div>
-        <button
-          onClick={fetchOrders}
-          aria-label="Actualizar lista"
-          className="w-9 h-9 rounded-xl bg-gray-100 hover:bg-gray-200 flex items-center justify-center transition text-gray-500"
-        >
-          <RefreshCw size={16} />
-        </button>
-      </div>
 
-      {/* Vacío */}
-      {orders.length === 0 ? (
-        <div className="flex flex-col items-center justify-center py-20 gap-5 text-gray-400">
-          <ShoppingBag size={56} strokeWidth={1} />
-          <div className="text-center">
-            <p className="font-bold text-gray-700 text-lg">Aún no tienes pedidos</p>
-            <p className="text-sm mt-1">Cuando compres, tus órdenes aparecerán aquí.</p>
+        {/* Selector funcional por estado + actualizar discreto */}
+        {orders.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-xl border border-slate-200/90 bg-white/90 p-1 shadow-sm">
+              {(
+                [
+                  { id: 'TODOS', label: 'Todos', count: orders.length },
+                  { id: 'EN_CURSO', label: 'En curso', count: enCursoOrders.length },
+                  { id: 'COMPLETADOS', label: 'Entregados', count: completadosOrders.length },
+                ] as const
+              ).map((tab) => {
+                const active = filter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setFilter(tab.id)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                      active
+                        ? 'bg-[#0B1E59] text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {tab.label}{' '}
+                    <span className={active ? 'text-blue-200' : 'text-slate-400'}>
+                      ({tab.count})
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={fetchOrders}
+              className="rounded-xl border border-slate-200/90 bg-white/90 hover:bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:text-blue-700 shadow-sm transition cursor-pointer"
+            >
+              Actualizar
+            </button>
           </div>
+        )}
+      </header>
+
+      {/* Lista de órdenes */}
+      {orders.length === 0 ? (
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-12 text-center">
+          <p className="text-base font-extrabold text-slate-900">
+            Aún no registras compras en tu cuenta
+          </p>
+          <p className="mt-1 text-sm text-slate-500">
+            Tus órdenes y comprobantes electrónicos aparecerán aquí automáticamente.
+          </p>
           <Link
-            href="/"
-            className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-6 py-3 rounded-xl text-sm transition shadow-md shadow-blue-200"
+            href="/catalogo"
+            className="mt-6 inline-flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 px-5 py-2.5 text-sm font-bold text-white transition"
           >
-            Explorar catálogo
+            Ver catálogo de productos
+            <ArrowUpRight size={15} />
           </Link>
+        </div>
+      ) : visibleOrders.length === 0 ? (
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-10 text-center">
+          <p className="text-sm font-bold text-slate-800">
+            No tienes pedidos en esta categoría en este momento.
+          </p>
+          <button
+            type="button"
+            onClick={() => setFilter('TODOS')}
+            className="mt-3 text-xs font-bold text-blue-700 hover:underline cursor-pointer"
+          >
+            Ver todos los pedidos
+          </button>
         </div>
       ) : (
         <div className="space-y-4">
-          {orders.map((order) => (
-            <OrderCard key={order.id} order={order} />
+          {visibleOrders.map((order) => (
+            <OrderCard key={order.id} order={order} token={token} />
           ))}
         </div>
       )}

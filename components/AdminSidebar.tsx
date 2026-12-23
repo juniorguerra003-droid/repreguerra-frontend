@@ -1,141 +1,215 @@
 'use client';
 
+import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { siteConfig } from '@/lib/constants';
-import { 
-  LayoutDashboard, 
-  ShoppingBag, 
-  PackageOpen, 
-  Tags, 
+import {
+  LayoutDashboard,
+  Package,
+  Tags,
+  Bookmark,
+  ShoppingCart,
   Image as ImageIcon,
-  Star,
+  BookOpen,
+  Users,
   Menu,
   X,
-  MessageSquareWarning
+  LogOut,
+  ExternalLink,
+  ShieldCheck,
 } from 'lucide-react';
-import { useState, useEffect } from 'react';
+import { getAdminUser, logoutAdmin, type AdminUser } from '@/lib/adminAuth';
 
-const ADMIN_LINKS = [
-  { name: 'Dashboard', href: '/admin', icon: LayoutDashboard },
-  { name: 'Pedidos', href: '/admin/pedidos', icon: ShoppingBag },
-  { name: 'Inventario', href: '/admin/productos', icon: PackageOpen },
-  { name: 'Categorías', href: '/admin/categorias', icon: Tags },
-  { name: 'Marcas', href: '/admin/marcas', icon: Star },
-  { name: 'Publicidad', href: '/admin/publicidad', icon: ImageIcon },
-  { name: 'Reclamos', href: '/admin/reclamos', icon: MessageSquareWarning },
+const NAV_ITEMS = [
+  { href: '/admin', label: 'Dashboard', icon: LayoutDashboard, roles: ['SUPER_ADMIN'] },
+  { href: '/admin/pedidos', label: 'Pedidos', icon: ShoppingCart, roles: ['SUPER_ADMIN', 'VENDEDOR', 'ALMACEN'] },
+  { href: '/admin/productos', label: 'Productos', icon: Package, roles: ['SUPER_ADMIN', 'VENDEDOR', 'ALMACEN'] },
+  { href: '/admin/categorias', label: 'Categorías', icon: Tags, roles: ['SUPER_ADMIN', 'VENDEDOR', 'ALMACEN'] },
+  { href: '/admin/marcas', label: 'Marcas', icon: Bookmark, roles: ['SUPER_ADMIN', 'VENDEDOR', 'ALMACEN'] },
+  { href: '/admin/publicidad', label: 'Banners', icon: ImageIcon, roles: ['SUPER_ADMIN', 'VENDEDOR'] },
+  { href: '/admin/reclamos', label: 'Reclamos', icon: BookOpen, roles: ['SUPER_ADMIN', 'VENDEDOR'] },
+  { href: '/admin/usuarios', label: 'Usuarios y Auditoría', icon: Users, roles: ['SUPER_ADMIN'] },
 ];
+
+const ROLE_LABELS: Record<string, string> = {
+  SUPER_ADMIN: 'Super Admin',
+  VENDEDOR: 'Vendedor',
+  ALMACEN: 'Almacén',
+};
 
 export default function AdminSidebar() {
   const pathname = usePathname();
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [userRole, setUserRole] = useState<string | null>(null);
+  const [user, setUser] = useState<AdminUser | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
-    try {
-      const userStr = localStorage.getItem('adminUser');
-      if (userStr) {
-        const user = JSON.parse(userStr);
-        setUserRole(user.rol || null);
-      }
-    } catch (e) {
-      console.error("Error reading adminUser from localStorage", e);
-    }
-  }, []);
+    setUser(getAdminUser());
+  }, [pathname]);
 
-  const filteredLinks = ADMIN_LINKS.filter(link => {
-    if (link.name === 'Dashboard' && userRole !== 'SUPER_ADMIN') {
-      return false;
-    }
-    return true;
-  });
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [pathname]);
+
+  const userRole = user?.rol || '';
+  const visibleItems = NAV_ITEMS.filter((item) => item.roles.includes(userRole));
+
+  const isRouteActive = (href: string) => {
+    if (href === '/admin') return pathname === '/admin';
+    return pathname === href || pathname.startsWith(`${href}/`);
+  };
+
+  const currentTitle =
+    visibleItems.find((item) => isRouteActive(item.href))?.label || 'Panel Administrativo';
+
+  const initials = (user?.nombre || 'A')
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase())
+    .join('');
+
+  const handleLogout = () => {
+    logoutAdmin('/admin/login');
+  };
 
   return (
     <>
-      {/* Mobile Topbar */}
-      <div className="md:hidden bg-white border-b border-slate-200 p-4 flex items-center justify-between sticky top-0 z-30 shadow-sm">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-full overflow-hidden flex items-center justify-center border border-gray-200">
-            <img src="https://graph.facebook.com/repreguerra.pe/picture?type=large" alt={siteConfig.shortName} className="w-full h-full object-cover" />
+      {/* TOP BAR MÓVIL + DESKTOP */}
+      <header className="lg:hidden sticky top-0 z-40 bg-slate-950 text-white border-b border-slate-800 px-4 h-16 flex items-center justify-between shadow-sm">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => setMenuOpen((prev) => !prev)}
+            className="p-2 rounded-xl text-slate-300 hover:bg-slate-800 hover:text-white transition-colors"
+            aria-label={menuOpen ? 'Cerrar menú' : 'Abrir menú'}
+          >
+            {menuOpen ? <X size={22} /> : <Menu size={22} />}
+          </button>
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-blue-400">
+              RG Admin
+            </p>
+            <p className="text-sm font-bold text-white truncate">{currentTitle}</p>
           </div>
-          <span className="font-bold text-slate-800 tracking-tight">{siteConfig.shortName} Admin</span>
         </div>
-        <button 
-          onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-          className="text-slate-500 hover:text-slate-800 focus:outline-none"
-        >
-          {mobileMenuOpen ? <X size={24} /> : <Menu size={24} />}
-        </button>
-      </div>
 
-      {/* Mobile Menu Dropdown */}
-      {mobileMenuOpen && (
-        <div className="md:hidden absolute top-[65px] left-0 right-0 bg-white border-b border-slate-200 shadow-md z-20 px-4 pt-2 pb-4 flex flex-col gap-1">
-          {filteredLinks.map((link) => {
-            const isActive = pathname === link.href;
-            const Icon = link.icon;
-            return (
-              <Link 
-                key={link.name} 
-                href={link.href}
-                onClick={() => setMobileMenuOpen(false)}
-                className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition-all ${
-                  isActive 
-                    ? 'bg-blue-50 text-blue-700' 
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-                }`}
-              >
-                <Icon size={18} className={isActive ? 'text-blue-600' : 'text-slate-400'} />
-                {link.name}
-              </Link>
-            );
-          })}
-        </div>
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-500/15 text-rose-300 hover:bg-rose-500/25 text-xs font-bold border border-rose-500/30 transition-colors"
+        >
+          <LogOut size={14} />
+          Salir
+        </button>
+      </header>
+
+      {/* OVERLAY MÓVIL */}
+      {menuOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-sm"
+          onClick={() => setMenuOpen(false)}
+        />
       )}
 
-      {/* Desktop Sidebar */}
-      <aside className="hidden md:flex flex-col w-64 bg-white border-r border-slate-200 sticky top-0 h-screen z-10 shrink-0">
-        <div className="p-6">
-          <Link href="/admin" className="flex items-center gap-3 group">
-            <div className="w-10 h-10 rounded-full overflow-hidden shadow-md shadow-blue-200/50 group-hover:shadow-blue-300/80 transition-shadow border border-gray-100">
-              <img src="https://graph.facebook.com/repreguerra.pe/picture?type=large" alt={siteConfig.name} className="w-full h-full object-cover" />
-            </div>
-            <div>
-              <span className="block text-lg font-extrabold tracking-tight text-slate-900 leading-tight truncate w-40" title={siteConfig.name}>{siteConfig.name}</span>
-              <span className="block text-xs font-semibold text-slate-400 uppercase tracking-widest">Back-Office</span>
-            </div>
-          </Link>
+      {/* SIDEBAR CORPORATIVO */}
+      <aside
+        className={`fixed lg:sticky top-0 left-0 z-50 h-screen w-72 shrink-0 bg-slate-950 text-slate-100 border-r border-slate-800/80 flex flex-col justify-between transition-transform duration-200 ease-out ${
+          menuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+        }`}
+      >
+        <div className="flex flex-col min-h-0 flex-1">
+          {/* Brand Header */}
+          <div className="px-6 py-5 border-b border-slate-800/80 flex items-center justify-between">
+            <Link href={userRole === 'SUPER_ADMIN' ? '/admin' : '/admin/productos'} className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-500 to-blue-700 text-white font-black text-sm flex items-center justify-center shadow-lg shadow-blue-600/25">
+                RG
+              </div>
+              <div>
+                <p className="font-extrabold text-sm tracking-tight text-white leading-none">
+                  RepreGuerra
+                </p>
+                <p className="text-[11px] font-semibold text-blue-400 mt-1 flex items-center gap-1">
+                  <ShieldCheck size={12} /> Back-Office
+                </p>
+              </div>
+            </Link>
+
+            <button
+              type="button"
+              onClick={() => setMenuOpen(false)}
+              className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+              aria-label="Cerrar menú lateral"
+            >
+              <X size={18} />
+            </button>
+          </div>
+
+          {/* Navigation */}
+          <div className="px-4 py-5 overflow-y-auto flex-1">
+            <p className="px-3 mb-2.5 text-[11px] font-bold uppercase tracking-widest text-slate-500">
+              Gestión Comercial
+            </p>
+            <nav className="space-y-1">
+              {visibleItems.map((item) => {
+                const Icon = item.icon;
+                const active = isRouteActive(item.href);
+
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={`group flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all ${
+                      active
+                        ? 'bg-blue-600 text-white shadow-md shadow-blue-600/25'
+                        : 'text-slate-300 hover:bg-slate-900 hover:text-white'
+                    }`}
+                  >
+                    <Icon
+                      size={18}
+                      className={active ? 'text-white' : 'text-slate-400 group-hover:text-blue-400'}
+                    />
+                    <span>{item.label}</span>
+                  </Link>
+                );
+              })}
+            </nav>
+          </div>
         </div>
 
-        <nav className="flex-1 px-4 space-y-1 overflow-y-auto pt-4">
-          <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-4 px-2">Navegación</div>
-          {filteredLinks.map((link) => {
-            const isActive = pathname === link.href;
-            const Icon = link.icon;
-            return (
-              <Link 
-                key={link.name} 
-                href={link.href}
-                className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition-all group ${
-                  isActive 
-                    ? 'bg-blue-50 text-blue-700' 
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-                }`}
-              >
-                <Icon 
-                  size={18} 
-                  className={`transition-colors ${isActive ? 'text-blue-600' : 'text-slate-400 group-hover:text-blue-500'}`} 
-                />
-                {link.name}
-              </Link>
-            );
-          })}
-        </nav>
+        {/* Footer: Usuario + Ir a Tienda + Cerrar Sesión */}
+        <div className="p-4 border-t border-slate-800/80 bg-slate-900/50 space-y-3">
+          {user && (
+            <div className="flex items-center gap-3 px-2.5 py-2 rounded-xl bg-slate-900 border border-slate-800">
+              <div className="w-9 h-9 rounded-lg bg-blue-600/20 border border-blue-500/30 text-blue-300 font-extrabold text-xs flex items-center justify-center shrink-0">
+                {initials || 'AD'}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold text-white truncate">{user.nombre}</p>
+                <p className="text-[11px] text-slate-400 truncate">{user.email}</p>
+              </div>
+              <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300 border border-blue-500/30 shrink-0">
+                {ROLE_LABELS[user.rol] || user.rol}
+              </span>
+            </div>
+          )}
 
-        <div className="p-4 border-t border-slate-100">
-          <Link href="/" className="flex items-center justify-center gap-2 w-full py-2.5 rounded-xl text-sm font-bold text-slate-500 hover:bg-slate-50 transition-colors">
-            Ir a la tienda
-          </Link>
+          <div className="grid grid-cols-2 gap-2">
+            <Link
+              href="/"
+              className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-bold text-slate-300 bg-slate-900 hover:bg-slate-800 hover:text-white border border-slate-800 transition-colors"
+            >
+              <ExternalLink size={14} />
+              Tienda
+            </Link>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-bold text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 hover:text-rose-200 border border-rose-500/25 transition-colors cursor-pointer"
+            >
+              <LogOut size={14} />
+              Cerrar sesión
+            </button>
+          </div>
         </div>
       </aside>
     </>

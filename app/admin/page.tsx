@@ -1,457 +1,353 @@
-"use client";
-import { useState, useEffect } from "react";
-import Link from "next/link";
-import {
-  TrendingUp,
-  Package,
-  Tag,
-  AlertTriangle,
-  ShoppingCart,
-  CheckCircle,
-  BarChart3,
-  ArrowRight,
-  RefreshCw,
-  Boxes,
-  DollarSign,
-  Activity,
-} from "lucide-react";
-import AdminCharts from "@/components/AdminCharts";
+'use client';
 
-interface Producto {
+import { useState, useEffect, useCallback } from 'react';
+import Link from 'next/link';
+import {
+  DollarSign,
+  ShoppingCart,
+  Package,
+  AlertTriangle,
+  RefreshCw,
+  ArrowUpRight,
+  Clock,
+  CheckCircle2,
+  XCircle,
+  Truck,
+  Sparkles,
+} from 'lucide-react';
+import AdminCharts from '@/components/AdminCharts';
+import { AdminPageHeader, AdminToastContainer, useAdminToast } from '@/components/AdminUI';
+import { adminFetch, extractApiError, getAdminUser } from '@/lib/adminAuth';
+
+interface OrderSummary {
+  ingresosTotales: string | number;
+  pedidosTotales: number;
+  resumenEstados: Array<{
+    estado: string;
+    cantidad: number;
+  }>;
+}
+
+interface Product {
   id: string;
   nombre: string;
   sku: string;
-  precio: number;
+  precio: string | number;
   stock: number;
-  imagen_url?: string;
+  estado: boolean;
+  category?: { nombre: string };
 }
 
-interface StatState {
-  totalProductos: number;
-  totalCategorias: number;
-  valorTotal: number;
-  bajoStock: number;
-  ingresosTotales: number;
-  pedidosTotales: number;
-  tasaCompletados: number;
-}
-
-// ─────────────────────────────────────────────
-// Helpers
-// ─────────────────────────────────────────────
-
-function MetricCard({
-  title,
-  value,
-  subtitle,
-  icon: Icon,
-  accent,
-  trend,
-}: {
-  title: string;
-  value: string | number;
-  subtitle?: string;
-  icon: React.ElementType;
-  accent: string;   // Tailwind gradient classes
-  trend?: string;
-}) {
-  return (
-    <div className="relative bg-white rounded-2xl border border-slate-100 shadow-sm hover:shadow-lg transition-all duration-300 overflow-hidden group">
-      {/* Decorative gradient strip */}
-      <div className={`absolute top-0 left-0 right-0 h-1 ${accent}`} />
-
-      <div className="p-6">
-        <div className="flex items-start justify-between mb-4">
-          <div className={`w-11 h-11 rounded-xl flex items-center justify-center bg-gradient-to-br ${accent} shadow-sm`}>
-            <Icon size={20} className="text-white" />
-          </div>
-          {trend && (
-            <span className="text-xs font-bold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-100">
-              {trend}
-            </span>
-          )}
-        </div>
-
-        <p className="text-xs font-bold uppercase tracking-[0.12em] text-slate-400 mb-1">
-          {title}
-        </p>
-        <p className="text-3xl font-extrabold text-slate-900 tracking-tight leading-none">
-          {value}
-        </p>
-        {subtitle && (
-          <p className="text-xs text-slate-400 mt-1.5 font-medium">{subtitle}</p>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function NavButton({
-  href,
-  icon: Icon,
-  label,
-  accent,
-}: {
-  href: string;
-  icon: React.ElementType;
-  label: string;
-  accent: string;
-}) {
-  return (
-    <Link
-      href={href}
-      className={`flex items-center gap-3 px-5 py-3 rounded-xl font-bold text-sm text-white bg-gradient-to-r ${accent} hover:opacity-90 active:scale-[0.97] transition-all shadow-md`}
-    >
-      <Icon size={16} />
-      {label}
-      <ArrowRight size={14} className="ml-auto opacity-60" />
-    </Link>
-  );
-}
-
-// ─────────────────────────────────────────────
-// Componente principal
-// ─────────────────────────────────────────────
+const ORDER_STATUS_META: Record<
+  string,
+  { label: string; badgeClass: string; icon: typeof Clock }
+> = {
+  PENDIENTE: {
+    label: 'Pendientes',
+    badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',
+    icon: Clock,
+  },
+  PROCESANDO: {
+    label: 'Procesando',
+    badgeClass: 'bg-blue-50 text-blue-700 border-blue-200',
+    icon: Sparkles,
+  },
+  ENVIADO: {
+    label: 'Enviados',
+    badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+    icon: Truck,
+  },
+  COMPLETADO: {
+    label: 'Completados',
+    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    icon: CheckCircle2,
+  },
+  CANCELADO: {
+    label: 'Cancelados',
+    badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
+    icon: XCircle,
+  },
+};
 
 export default function AdminDashboard() {
-  const [stats, setStats] = useState<StatState>({
-    totalProductos: 0,
-    totalCategorias: 0,
-    valorTotal: 0,
-    bajoStock: 0,
-    ingresosTotales: 0,
-    pedidosTotales: 0,
-    tasaCompletados: 0,
-  });
-
-  const [productosBajoStock, setProductosBajoStock] = useState<Producto[]>([]);
+  const [stats, setStats] = useState<OrderSummary | null>(null);
+  const [productos, setProductos] = useState<Product[]>([]);
   const [cargando, setCargando] = useState(true);
-  const [lastUpdated, setLastUpdated] = useState<string>("");
+  const [adminName, setAdminName] = useState('Administrador');
+  const { toasts, showToast, dismissToast } = useAdminToast();
 
-  const cargarMetricas = async () => {
+  const cargarDatos = useCallback(async () => {
     setCargando(true);
     try {
-      const token = localStorage.getItem("adminToken") || "";
-
-      const [resProd, resCat, resPedidos] = await Promise.all([
-        fetch("http://localhost:3000/api/products"),
-        fetch("http://localhost:3000/api/categories"),
-        fetch("http://localhost:3000/api/orders/admin/stats", {
-          headers: { Authorization: `Bearer ${token}` },
-        }),
+      const [statsRes, prodRes] = await Promise.all([
+        adminFetch('/api/orders/admin/stats'),
+        adminFetch('/api/products?includeInactive=true'),
       ]);
 
-      const [dataProd, dataCat, dataPedidos] = await Promise.all([
-        resProd.json(),
-        resCat.json(),
-        resPedidos.json(),
-      ]);
-
-      if (dataProd.success && dataCat.success) {
-        const productos: Producto[] = dataProd.data;
-        const totalProd = productos.length;
-        const totalCat = dataCat.data.length;
-        const valorInventario = productos.reduce(
-          (acc, p) => acc + p.precio * p.stock,
-          0
-        );
-        const stockCritico = productos.filter((p) => p.stock <= 5);
-
-        let tasaCompletados = 0;
-        if (dataPedidos.success && dataPedidos.data.pedidosTotales > 0) {
-          const completados =
-            dataPedidos.data.resumenEstados.find(
-              (e: { estado: string }) => e.estado === "COMPLETADO"
-            )?.cantidad || 0;
-          tasaCompletados = Math.round(
-            (completados / dataPedidos.data.pedidosTotales) * 100
-          );
-        }
-
-        setStats({
-          totalProductos: totalProd,
-          totalCategorias: totalCat,
-          valorTotal: valorInventario,
-          bajoStock: stockCritico.length,
-          ingresosTotales: dataPedidos.success
-            ? dataPedidos.data.ingresosTotales
-            : 0,
-          pedidosTotales: dataPedidos.success
-            ? dataPedidos.data.pedidosTotales
-            : 0,
-          tasaCompletados,
-        });
-
-        setProductosBajoStock(stockCritico);
+      if (statsRes.ok) {
+        const statsData = await statsRes.json();
+        if (statsData.success) setStats(statsData.data);
+      } else if (statsRes.status !== 401) {
+        showToast(await extractApiError(statsRes, 'No se pudieron cargar las métricas'), 'error');
       }
 
-      setLastUpdated(
-        new Date().toLocaleTimeString("es-PE", {
-          hour: "2-digit",
-          minute: "2-digit",
-        })
-      );
-    } catch (error) {
-      console.warn("Error al cargar las métricas", error);
+      if (prodRes.ok) {
+        const prodData = await prodRes.json();
+        if (prodData.success) setProductos(prodData.data || []);
+      }
+    } catch {
+      showToast('Error de conexión con el servidor al cargar métricas.', 'error');
     } finally {
       setCargando(false);
     }
-  };
+  }, [showToast]);
 
   useEffect(() => {
-    cargarMetricas();
-  }, []);
+    const user = getAdminUser();
+    if (user?.nombre) setAdminName(user.nombre);
+    cargarDatos();
+  }, [cargarDatos]);
 
-  if (cargando) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50">
-        <div className="flex flex-col items-center gap-4">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shadow-lg animate-pulse">
-            <BarChart3 size={24} className="text-white" />
-          </div>
-          <p className="text-slate-500 font-semibold animate-pulse">
-            Cargando Centro de Comando…
-          </p>
-        </div>
-      </div>
-    );
-  }
+  const productosActivos = productos.filter((p) => p.estado);
+  const lowStockProducts = productosActivos.filter((p) => p.stock <= 5);
+  const valorInventario = productosActivos.reduce(
+    (acc, p) => acc + Number(p.precio || 0) * p.stock,
+    0
+  );
+  const ingresosTotalesNum = Number(stats?.ingresosTotales || 0);
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      {/* Topbar */}
-      <div className="bg-white border-b border-slate-100 shadow-sm sticky top-0 z-10">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center shadow-sm">
-              <BarChart3 size={18} className="text-white" />
-            </div>
-            <div>
-              <h1 className="text-lg font-extrabold text-slate-900 leading-none">
-                Panel de Control
-              </h1>
-              <p className="text-xs text-slate-400 font-medium">Repreguerra · Admin</p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            {lastUpdated && (
-              <span className="hidden sm:flex items-center gap-1.5 text-xs text-slate-400 font-medium">
-                <Activity size={12} className="text-emerald-500" />
-                Actualizado {lastUpdated}
-              </span>
-            )}
-            <button
-              onClick={cargarMetricas}
-              aria-label="Actualizar métricas"
-              className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center transition"
+    <div className="space-y-8">
+      <AdminPageHeader
+        badge="Panel Ejecutivo"
+        title={`Hola, ${adminName}`}
+        description="Resumen operativo, métricas de facturación y alertas tempranas de inventario."
+        actions={
+          <>
+            <Link
+              href="/admin/pedidos"
+              className="px-4 py-2.5 rounded-xl text-sm font-bold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 transition-colors"
             >
-              <RefreshCw size={15} className="text-slate-500" />
+              Ver pedidos
+            </Link>
+            <button
+              type="button"
+              onClick={cargarDatos}
+              disabled={cargando}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 shadow-sm shadow-blue-600/20 transition-colors cursor-pointer"
+            >
+              <RefreshCw size={15} className={cargando ? 'animate-spin' : ''} />
+              Actualizar
             </button>
-          </div>
+          </>
+        }
+      />
+
+      {cargando ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
+          {[1, 2, 3, 4].map((i) => (
+            <div
+              key={i}
+              className="h-32 rounded-2xl bg-white border border-slate-200 animate-pulse"
+            />
+          ))}
         </div>
-      </div>
-
-      <div className="max-w-7xl mx-auto px-6 py-8 space-y-10">
-        {/* Navegación rápida */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <NavButton
-            href="/admin/pedidos"
-            icon={ShoppingCart}
-            label="Gestionar Pedidos"
-            accent="from-emerald-500 to-teal-600"
-          />
-          <NavButton
-            href="/admin/categorias"
-            icon={Tag}
-            label="Categorías"
-            accent="from-slate-700 to-slate-900"
-          />
-          <NavButton
-            href="/admin/productos"
-            icon={Boxes}
-            label="Productos"
-            accent="from-blue-600 to-indigo-700"
-          />
-        </div>
-
-        {/* ── Métricas de Ventas ── */}
-        <section>
-          <div className="flex items-center gap-2 mb-5">
-            <TrendingUp size={18} className="text-emerald-500" />
-            <h2 className="text-sm font-extrabold text-slate-500 uppercase tracking-[0.12em]">
-              Rendimiento Comercial
-            </h2>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
-            <MetricCard
-              title="Ingresos Totales"
-              value={`S/ ${Number(stats.ingresosTotales).toLocaleString("es-PE", { minimumFractionDigits: 2 })}`}
-              subtitle="Suma de pedidos no cancelados"
-              icon={DollarSign}
-              accent="from-emerald-500 to-teal-500"
-            />
-            <MetricCard
-              title="Total de Pedidos"
-              value={stats.pedidosTotales}
-              subtitle="Todos los estados incluidos"
-              icon={ShoppingCart}
-              accent="from-blue-500 to-blue-700"
-            />
-            <MetricCard
-              title="Tasa de Completados"
-              value={`${stats.tasaCompletados}%`}
-              subtitle="Pedidos finalizados exitosamente"
-              icon={CheckCircle}
-              accent="from-violet-500 to-purple-700"
-              trend={stats.tasaCompletados >= 50 ? "Saludable" : undefined}
-            />
-          </div>
-        </section>
-
-        {/* ── Métricas de Inventario ── */}
-        <section>
-          <div className="flex items-center gap-2 mb-5">
-            <Package size={18} className="text-blue-500" />
-            <h2 className="text-sm font-extrabold text-slate-500 uppercase tracking-[0.12em]">
-              Estado del Inventario
-            </h2>
-          </div>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-5">
-            <MetricCard
-              title="Total Productos"
-              value={stats.totalProductos}
-              icon={Boxes}
-              accent="from-blue-500 to-blue-700"
-            />
-            <MetricCard
-              title="Categorías"
-              value={stats.totalCategorias}
-              icon={Tag}
-              accent="from-violet-500 to-purple-700"
-            />
-            <MetricCard
-              title="Valor Inventario"
-              value={`S/ ${stats.valorTotal.toLocaleString("es-PE", { minimumFractionDigits: 2 })}`}
-              icon={DollarSign}
-              accent="from-emerald-500 to-teal-600"
-            />
-            <MetricCard
-              title="Alertas de Stock"
-              value={stats.bajoStock}
-              subtitle="Productos con ≤ 5 unidades"
-              icon={AlertTriangle}
-              accent={stats.bajoStock > 0 ? "from-red-500 to-rose-600" : "from-slate-400 to-slate-500"}
-              trend={stats.bajoStock > 0 ? "Atención" : undefined}
-            />
-          </div>
-        </section>
-
-        {/* ── Analíticas Visuales ── */}
-        <section>
-          <div className="flex items-center gap-2 mb-5">
-            <BarChart3 size={18} className="text-indigo-500" />
-            <h2 className="text-sm font-extrabold text-slate-500 uppercase tracking-[0.12em]">
-              Analíticas de Rendimiento
-            </h2>
-          </div>
-          <AdminCharts />
-        </section>
-
-        {/* ── Tabla de alertas ── */}
-        <section>
-          <div className="flex items-center gap-2 mb-5">
-            <AlertTriangle size={18} className="text-amber-500" />
-            <h2 className="text-sm font-extrabold text-slate-500 uppercase tracking-[0.12em]">
-              Productos que necesitan reposición
-            </h2>
-            <span className="ml-auto text-xs text-slate-400">Stock ≤ 5 unidades</span>
-          </div>
-
-          <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
-            {productosBajoStock.length === 0 ? (
-              <div className="p-10 text-center">
-                <CheckCircle size={40} className="text-emerald-400 mx-auto mb-3" strokeWidth={1.5} />
-                <p className="font-bold text-slate-700">¡Todo en orden!</p>
-                <p className="text-sm text-slate-400 mt-1">
-                  No hay productos con stock crítico en este momento.
+      ) : (
+        <>
+          {/* KPIs principales */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+            <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Ingresos Netos
                 </p>
+                <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                  <DollarSign size={19} />
+                </div>
+              </div>
+              <p className="text-3xl font-extrabold text-slate-900 mt-3 tracking-tight">
+                S/ {ingresosTotalesNum.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </p>
+              <p className="text-xs text-slate-500 mt-1.5">Pedidos válidos acumulados</p>
+            </div>
+
+            <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Pedidos Totales
+                </p>
+                <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+                  <ShoppingCart size={19} />
+                </div>
+              </div>
+              <p className="text-3xl font-extrabold text-slate-900 mt-3 tracking-tight">
+                {stats?.pedidosTotales || 0}
+              </p>
+              <p className="text-xs text-slate-500 mt-1.5">Órdenes registradas</p>
+            </div>
+
+            <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Valor de Stock Activo
+                </p>
+                <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+                  <Package size={19} />
+                </div>
+              </div>
+              <p className="text-3xl font-extrabold text-slate-900 mt-3 tracking-tight">
+                S/ {valorInventario.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </p>
+              <p className="text-xs text-slate-500 mt-1.5">
+                {productosActivos.length} activos · {productos.length - productosActivos.length} inactivos
+              </p>
+            </div>
+
+            <div
+              className={`rounded-2xl p-6 border shadow-sm ${
+                lowStockProducts.length > 0
+                  ? 'bg-rose-50/70 border-rose-200'
+                  : 'bg-white border-slate-200'
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <p
+                  className={`text-xs font-bold uppercase tracking-wider ${
+                    lowStockProducts.length > 0 ? 'text-rose-700' : 'text-slate-500'
+                  }`}
+                >
+                  Stock Crítico (&le; 5)
+                </p>
+                <div
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${
+                    lowStockProducts.length > 0
+                      ? 'bg-rose-100 text-rose-600'
+                      : 'bg-slate-100 text-slate-500'
+                  }`}
+                >
+                  <AlertTriangle size={19} />
+                </div>
+              </div>
+              <p
+                className={`text-3xl font-extrabold mt-3 tracking-tight ${
+                  lowStockProducts.length > 0 ? 'text-rose-700' : 'text-slate-900'
+                }`}
+              >
+                {lowStockProducts.length}
+              </p>
+              <p
+                className={`text-xs mt-1.5 ${
+                  lowStockProducts.length > 0 ? 'text-rose-600 font-medium' : 'text-slate-500'
+                }`}
+              >
+                {lowStockProducts.length > 0
+                  ? 'Productos por agotarse'
+                  : 'Todo el catálogo con stock saludable'}
+              </p>
+            </div>
+          </div>
+
+          {/* Resumen rápido por estado */}
+          {stats?.resumenEstados && stats.resumenEstados.length > 0 && (
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
+                Estado Global de Pedidos
+              </p>
+              <div className="flex flex-wrap gap-3">
+                {stats.resumenEstados.map((item) => {
+                  const meta = ORDER_STATUS_META[item.estado] || {
+                    label: item.estado,
+                    badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
+                    icon: Clock,
+                  };
+                  const Icon = meta.icon;
+                  return (
+                    <div
+                      key={item.estado}
+                      className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold ${meta.badgeClass}`}
+                    >
+                      <Icon size={14} />
+                      <span>{meta.label}:</span>
+                      <span className="text-sm font-black">{item.cantidad}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Gráficos */}
+          <AdminCharts />
+
+          {/* Tabla de alertas de stock */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <AlertTriangle
+                  size={18}
+                  className={lowStockProducts.length > 0 ? 'text-rose-500' : 'text-emerald-500'}
+                />
+                <h2 className="text-base font-bold text-slate-900">
+                  Alertas de Reposición de Stock
+                </h2>
+              </div>
+              <Link
+                href="/admin/productos"
+                className="inline-flex items-center gap-1 text-xs font-bold text-blue-600 hover:text-blue-700"
+              >
+                Gestionar catálogo <ArrowUpRight size={14} />
+              </Link>
+            </div>
+
+            {lowStockProducts.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-500">
+                No hay productos activos con stock menor o igual a 5 unidades.
               </div>
             ) : (
-              <table className="min-w-full">
-                <thead>
-                  <tr className="bg-slate-900 text-white">
-                    <th className="px-6 py-3.5 text-left text-xs font-bold uppercase tracking-wider">
-                      Producto
-                    </th>
-                    <th className="px-6 py-3.5 text-left text-xs font-bold uppercase tracking-wider">
-                      SKU
-                    </th>
-                    <th className="px-6 py-3.5 text-left text-xs font-bold uppercase tracking-wider">
-                      Stock actual
-                    </th>
-                    <th className="px-6 py-3.5 text-right text-xs font-bold uppercase tracking-wider">
-                      Acción
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {productosBajoStock.map((p) => (
-                    <tr
-                      key={p.id}
-                      className="hover:bg-slate-50 transition-colors group"
-                    >
-                      <td className="px-6 py-4 flex items-center gap-3">
-                        <div className="w-9 h-9 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center flex-shrink-0 overflow-hidden">
-                          {p.imagen_url ? (
-                            <img
-                              src={p.imagen_url}
-                              alt={p.nombre}
-                              className="object-contain w-full h-full p-0.5"
-                            />
-                          ) : (
-                            <Package size={16} className="text-slate-400" />
-                          )}
-                        </div>
-                        <span className="font-semibold text-slate-800 text-sm">
-                          {p.nombre}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4 text-xs font-mono text-slate-400 uppercase tracking-wider">
-                        {p.sku}
-                      </td>
-                      <td className="px-6 py-4">
-                        <span
-                          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${
-                            p.stock === 0
-                              ? "bg-red-100 text-red-700 border border-red-200"
-                              : "bg-amber-100 text-amber-700 border border-amber-200"
-                          }`}
-                        >
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full ${
-                              p.stock === 0 ? "bg-red-500" : "bg-amber-500"
-                            }`}
-                          />
-                          Quedan {p.stock} uds.
-                        </span>
-                      </td>
-                      <td className="px-6 py-4 text-right">
-                        <Link
-                          href="/admin/productos"
-                          className="inline-flex items-center gap-1.5 text-blue-600 hover:text-blue-800 font-bold text-sm group-hover:underline transition"
-                        >
-                          Reponer <ArrowRight size={14} />
-                        </Link>
-                      </td>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-100 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      <th className="px-6 py-3.5">Producto</th>
+                      <th className="px-6 py-3.5">Categoría</th>
+                      <th className="px-6 py-3.5">SKU</th>
+                      <th className="px-6 py-3.5">Precio</th>
+                      <th className="px-6 py-3.5 text-right">Stock</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-sm">
+                    {lowStockProducts.map((p) => (
+                      <tr key={p.id} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="px-6 py-3.5 font-semibold text-slate-900">{p.nombre}</td>
+                        <td className="px-6 py-3.5 text-slate-500">
+                          {p.category?.nombre || 'Sin categoría'}
+                        </td>
+                        <td className="px-6 py-3.5 font-mono text-xs text-slate-500">{p.sku}</td>
+                        <td className="px-6 py-3.5 font-semibold text-slate-700">
+                          S/ {Number(p.precio).toFixed(2)}
+                        </td>
+                        <td className="px-6 py-3.5 text-right">
+                          <span
+                            className={`inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-extrabold ${
+                              p.stock === 0
+                                ? 'bg-rose-600 text-white'
+                                : 'bg-rose-100 text-rose-700'
+                            }`}
+                          >
+                            {p.stock === 0 ? 'Agotado' : `${p.stock} uds.`}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
-        </section>
-      </div>
+        </>
+      )}
+
+      <AdminToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }

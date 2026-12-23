@@ -5,6 +5,7 @@ import HeroCarousel from '@/components/HeroCarousel';
 import BrandMarquee from '@/components/BrandMarquee';
 import HomeHero from '@/components/HomeHero';
 import BentoCategories from '@/components/BentoCategories';
+import StoreLocationSection from '@/components/StoreLocationSection';
 import ProductCard from '@/components/ProductCard';
 import FadeInSection from '@/components/FadeInSection';
 import { siteConfig } from '@/lib/constants';
@@ -50,7 +51,7 @@ export default async function LandingPage() {
   const ofertas = disponibles.filter((p) => p.enOferta && p.precioOferta).slice(0, 4);
 
   return (
-    <main className="bg-[#f4f6fb]">
+    <main className="relative z-0 bg-[#f4f6fb]">
       {/* 1. Hero principal (de borde a borde) */}
       <HomeHero />
 
@@ -64,7 +65,7 @@ export default async function LandingPage() {
           <BrandMarquee marcas={marcas} />
         </FadeInSection>
 
-        {/* 4. Bento de categorías + sede */}
+        {/* 4. Bento de categorías */}
         <div className="pt-6">
           <FadeInSection>
             <BentoCategories categorias={categorias} productos={productos} />
@@ -117,6 +118,11 @@ export default async function LandingPage() {
               </article>
             ))}
           </section>
+        </FadeInSection>
+
+        {/* 7. Visítanos (mapa antes del Footer) */}
+        <FadeInSection>
+          <StoreLocationSection />
         </FadeInSection>
       </div>
     </main>

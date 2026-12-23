@@ -1,16 +1,6 @@
 'use client';
 
-/**
- * app/admin/publicidad/page.tsx
- *
- * Gestión de banners publicitarios.
- * Sube imágenes al bucket 'publicidad' de Supabase Storage,
- * guarda la URL en la API y permite activar/desactivar banners.
- */
-
-import { useState, useEffect, useRef } from 'react';
-import Link from 'next/link';
-import { createClient } from '@supabase/supabase-js';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Image as ImageIcon,
   Plus,
@@ -21,19 +11,14 @@ import {
   Loader2,
   AlertCircle,
   CheckCircle2,
-  ChevronLeft,
-  ArrowUp,
-  ArrowDown,
+  ExternalLink,
   Eye,
   EyeOff,
 } from 'lucide-react';
+import { AdminPageHeader, AdminToastContainer, useAdminToast } from '@/components/AdminUI';
+import { adminFetch, extractApiError } from '@/lib/adminAuth';
+import { getSupabaseClient } from '@/lib/supabaseClient';
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-);
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3000';
 const BUCKET = 'banners';
 
 interface Banner {
@@ -46,350 +31,454 @@ interface Banner {
   createdAt: string;
 }
 
-// ─────────────────────────────────────────────
-// Subcomponente: ImageUploader
-// ─────────────────────────────────────────────
+export default function AdminPublicidadPage() {
+  const [banners, setBanners] = useState<Banner[]>([]);
+  const [loading, setLoading] = useState(true);
 
-function ImageUploader({
-  onUploaded,
-  onUploading,
-}: {
-  onUploaded: (url: string) => void;
-  onUploading: (v: boolean) => void;
-}) {
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [preview, setPreview] = useState<string | null>(null);
+  const [titulo, setTitulo] = useState('');
+  const [imagenUrl, setImagenUrl] = useState('');
+  const [enlace, setEnlace] = useState('');
+  const [orden, setOrden] = useState<number>(0);
+
+  const [submitting, setSubmitting] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
-  const handleFile = async (file: File) => {
-    if (!file.type.startsWith('image/')) { setError('Solo se permiten imágenes.'); return; }
-    if (file.size > 10 * 1024 * 1024) { setError('Máximo 10 MB.'); return; }
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const { toasts, showToast, dismissToast } = useAdminToast();
 
-    setError(null);
-    setDone(false);
-    setUploading(true);
-    onUploading(true);
-    setPreview(URL.createObjectURL(file));
-
+  const fetchBanners = useCallback(async () => {
+    setLoading(true);
     try {
-      const ext = file.type.split('/')[1]?.replace('jpeg', 'jpg') ?? 'jpg';
-      const path = `banner-${Date.now()}.${ext}`;
-      const { data, error: upErr } = await supabase.storage
+      const res = await adminFetch('/api/banners/admin');
+      if (res.ok) {
+        const data = await res.json();
+        setBanners(data.data || []);
+      } else if (res.status !== 401) {
+        showToast(await extractApiError(res, 'No se pudieron cargar los banners'), 'error');
+      }
+    } catch {
+      showToast('Error al conectar con el servidor de banners.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    fetchBanners();
+  }, [fetchBanners]);
+
+  const handleFileUpload = async (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      setUploadError('Solo se permiten imágenes (PNG, JPG, WebP).');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setUploadError('La imagen no puede superar los 5 MB.');
+      return;
+    }
+
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      setUploadError('Configura Supabase en .env.local para subir banners.');
+      return;
+    }
+
+    setUploadError(null);
+    setUploading(true);
+    try {
+      const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg';
+      const fileName = `banner-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${ext}`;
+      const { error } = await supabase.storage
         .from(BUCKET)
-        .upload(path, file, { cacheControl: '3600', upsert: true, contentType: file.type });
-      if (upErr) throw new Error(upErr.message);
-      const { data: pub } = supabase.storage.from(BUCKET).getPublicUrl(data.path);
-      onUploaded(pub.publicUrl);
-      setDone(true);
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Error al subir');
-      onUploaded('');
+        .upload(fileName, file, { cacheControl: '3600', upsert: false });
+
+      if (error) throw new Error(error.message);
+      const { data: urlData } = supabase.storage.from(BUCKET).getPublicUrl(fileName);
+      setImagenUrl(urlData.publicUrl);
+      showToast('Imagen subida al bucket de banners.', 'success');
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Error al subir la imagen');
     } finally {
       setUploading(false);
-      onUploading(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!titulo.trim()) {
+      showToast('El título del banner es obligatorio.', 'error');
+      return;
+    }
+    if (!imagenUrl.trim()) {
+      showToast('Debes subir una imagen o ingresar una URL.', 'error');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await adminFetch('/api/banners/admin', {
+        method: 'POST',
+        body: JSON.stringify({
+          titulo: titulo.trim(),
+          imagen_url: imagenUrl.trim(),
+          enlace_opcional: enlace.trim() || null,
+          orden: Number(orden) || 0,
+        }),
+      });
+
+      if (res.ok) {
+        setTitulo('');
+        setImagenUrl('');
+        setEnlace('');
+        setOrden(0);
+        showToast('Banner creado y activado.', 'success');
+        fetchBanners();
+      } else if (res.status !== 401) {
+        showToast(await extractApiError(res, 'No se pudo crear el banner'), 'error');
+      }
+    } catch {
+      showToast('Error de red al guardar el banner.', 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const toggleActivo = async (banner: Banner) => {
+    setTogglingId(banner.id);
+    try {
+      const res = await adminFetch(`/api/banners/admin/${banner.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ activo: !banner.activo }),
+      });
+      if (res.ok) {
+        setBanners((prev) =>
+          prev.map((b) => (b.id === banner.id ? { ...b, activo: !banner.activo } : b))
+        );
+        showToast(
+          !banner.activo ? 'Banner activado en portada.' : 'Banner ocultado de portada.',
+          'success'
+        );
+      } else if (res.status !== 401) {
+        showToast(await extractApiError(res, 'No se pudo actualizar el banner'), 'error');
+      }
+    } catch {
+      showToast('Error de red al cambiar visibilidad.', 'error');
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
+  const handleDelete = async (banner: Banner) => {
+    setDeletingId(banner.id);
+    try {
+      const res = await adminFetch(`/api/banners/admin/${banner.id}`, {
+        method: 'DELETE',
+      });
+      if (res.ok) {
+        setBanners((prev) => prev.filter((b) => b.id !== banner.id));
+        showToast('Banner eliminado.', 'success');
+      } else if (res.status !== 401) {
+        showToast(await extractApiError(res, 'No se pudo eliminar el banner'), 'error');
+      }
+    } catch {
+      showToast('Error de red al eliminar el banner.', 'error');
+    } finally {
+      setDeletingId(null);
     }
   };
 
   return (
-    <div>
-      <div
-        onClick={() => inputRef.current?.click()}
-        onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) handleFile(f); }}
-        onDragOver={(e) => e.preventDefault()}
-        className={`relative flex flex-col items-center justify-center gap-2 border-2 border-dashed rounded-xl p-6 cursor-pointer transition group
-          ${preview ? 'border-blue-300 bg-blue-50/30' : 'border-slate-200 bg-slate-50 hover:border-blue-300 hover:bg-blue-50/20'}`}
-      >
-        {preview ? (
-          <>
-            <img src={preview} alt="preview" className="max-h-32 rounded-lg object-cover shadow" />
-            {uploading && (
-              <div className="absolute inset-0 rounded-xl bg-white/70 flex items-center justify-center">
-                <Loader2 size={24} className="animate-spin text-blue-500" />
-              </div>
-            )}
-            {done && !uploading && (
-              <span className="absolute top-2 right-2 bg-emerald-500 text-white rounded-full p-1">
-                <CheckCircle2 size={14} />
-              </span>
-            )}
-          </>
-        ) : (
-          <>
-            <Upload size={28} className="text-slate-400 group-hover:text-blue-500 transition" />
-            <p className="text-sm font-semibold text-slate-600">Arrastra o haz clic</p>
-            <p className="text-xs text-slate-400">PNG, JPG, WEBP · Máx. 10 MB</p>
-          </>
-        )}
-        <input ref={inputRef} type="file" accept="image/*" className="sr-only"
-          onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); }} />
-      </div>
-      {error && <p className="mt-1.5 text-xs text-red-600 flex items-center gap-1"><AlertCircle size={12} />{error}</p>}
-    </div>
-  );
-}
+    <div className="space-y-8">
+      <AdminPageHeader
+        badge="Campañas y Portada"
+        title="Gestión de Banners"
+        description="Publica y ordena las piezas gráficas del carrusel principal de la tienda."
+      />
 
-// ─────────────────────────────────────────────
-// Página principal
-// ─────────────────────────────────────────────
-
-export default function PublicidadAdmin() {
-  const [banners, setBanners] = useState<Banner[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-
-  // Formulario de nuevo banner
-  const [titulo, setTitulo] = useState('');
-  const [enlace, setEnlace] = useState('');
-  const [imagenUrl, setImagenUrl] = useState('');
-  const [isUploading, setIsUploading] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState('');
-
-  function getToken() { return typeof window !== 'undefined' ? localStorage.getItem('adminToken') ?? '' : ''; }
-
-  async function fetchBanners() {
-    setLoading(true);
-    try {
-      const res = await fetch(`${API_BASE}/api/banners/admin`, {
-        headers: { Authorization: `Bearer ${getToken()}` },
-      });
-      const data = await res.json();
-      if (data.success) setBanners(data.data);
-      else setError(data.message ?? 'Error al cargar banners');
-    } catch { setError('Error de red'); }
-    finally { setLoading(false); }
-  }
-
-  useEffect(() => { fetchBanners(); }, []);
-
-  async function handleCreate(e: React.FormEvent) {
-    e.preventDefault();
-    setSaveError('');
-    if (!titulo.trim() || !imagenUrl) { setSaveError('El título y la imagen son obligatorios.'); return; }
-    if (isUploading) { setSaveError('Espera a que termine la subida de imagen.'); return; }
-    setSaving(true);
-    try {
-      const res = await fetch(`${API_BASE}/api/banners/admin`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` },
-        body: JSON.stringify({ titulo: titulo.trim(), imagen_url: imagenUrl, enlace_opcional: enlace.trim() || null, orden: banners.length }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) { setSaveError(data.message ?? 'Error al guardar'); return; }
-      setTitulo(''); setEnlace(''); setImagenUrl('');
-      fetchBanners();
-    } catch { setSaveError('Error de red'); }
-    finally { setSaving(false); }
-  }
-
-  async function toggleActivo(id: string, activo: boolean) {
-    await fetch(`${API_BASE}/api/banners/admin/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` },
-      body: JSON.stringify({ activo: !activo }),
-    });
-    setBanners((prev) => prev.map((b) => b.id === id ? { ...b, activo: !b.activo } : b));
-  }
-
-  async function handleDelete(id: string) {
-    if (!confirm('¿Eliminar este banner?')) return;
-    await fetch(`${API_BASE}/api/banners/admin/${id}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${getToken()}` },
-    });
-    setBanners((prev) => prev.filter((b) => b.id !== id));
-  }
-
-  async function reorder(id: string, direction: 'up' | 'down') {
-    const idx = banners.findIndex((b) => b.id === id);
-    if ((direction === 'up' && idx === 0) || (direction === 'down' && idx === banners.length - 1)) return;
-    const newBanners = [...banners];
-    const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
-    [newBanners[idx], newBanners[swapIdx]] = [newBanners[swapIdx], newBanners[idx]];
-    setBanners(newBanners);
-    // Persist orden
-    await Promise.all([
-      fetch(`${API_BASE}/api/banners/admin/${newBanners[idx].id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` },
-        body: JSON.stringify({ orden: idx }),
-      }),
-      fetch(`${API_BASE}/api/banners/admin/${newBanners[swapIdx].id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` },
-        body: JSON.stringify({ orden: swapIdx }),
-      }),
-    ]);
-  }
-
-  return (
-    <div className="min-h-screen bg-slate-50">
-      <div className="max-w-5xl mx-auto px-6 py-8">
-        {/* Header */}
-        <div className="flex items-center justify-between mb-8">
-          <div>
-            <h1 className="text-3xl font-extrabold text-slate-900 flex items-center gap-3">
-              <ImageIcon size={28} className="text-blue-500" />
-              Gestión de Publicidad
-            </h1>
-            <p className="text-slate-400 text-sm mt-1">
-              Configura los banners del carrusel principal de la tienda
-            </p>
-          </div>
-          <Link href="/admin" className="flex items-center gap-2 bg-slate-800 hover:bg-slate-900 text-white font-bold py-2.5 px-5 rounded-xl transition text-sm shadow">
-            <ChevronLeft size={16} /> Dashboard
-          </Link>
-        </div>
-
-        {/* ── Formulario de nuevo banner ── */}
-        <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-6 mb-8">
-          <h2 className="font-extrabold text-slate-800 text-base mb-5 flex items-center gap-2">
-            <Plus size={18} className="text-blue-500" /> Agregar nuevo banner
+      <div className="flex flex-col xl:flex-row items-start gap-6">
+        {/* Formulario */}
+        <section className="w-full xl:w-[400px] shrink-0 bg-white rounded-3xl border border-slate-200 shadow-sm p-6">
+          <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2 mb-5">
+            <Plus size={18} className="text-blue-600" />
+            Nuevo Banner Publicitario
           </h2>
 
-          {saveError && (
-            <div className="flex items-start gap-2 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-sm mb-4">
-              <AlertCircle size={16} className="flex-shrink-0 mt-0.5" /> {saveError}
-            </div>
-          )}
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="space-y-2">
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                Imagen del Banner *
+              </label>
 
-          <form onSubmit={handleCreate} className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-semibold text-slate-600 mb-1.5">
-                  Título del banner <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  id="banner-titulo"
-                  value={titulo}
-                  onChange={(e) => setTitulo(e.target.value)}
-                  placeholder="Ej: Gran oferta de verano"
-                  className="w-full border border-slate-200 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-semibold text-slate-600 mb-1.5">
-                  Enlace (opcional)
-                </label>
-                <input
-                  type="url"
-                  id="banner-enlace"
-                  value={enlace}
-                  onChange={(e) => setEnlace(e.target.value)}
-                  placeholder="https://... o /checkout"
-                  className="w-full border border-slate-200 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                />
-              </div>
+              {imagenUrl ? (
+                <div className="relative rounded-2xl overflow-hidden border border-slate-200 aspect-[16/7] bg-slate-100">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={imagenUrl}
+                    alt="Vista previa banner"
+                    className="w-full h-full object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setImagenUrl('')}
+                    className="absolute top-2.5 right-2.5 bg-slate-950/75 hover:bg-slate-950 text-white text-xs font-bold px-3 py-1.5 rounded-xl cursor-pointer"
+                  >
+                    Cambiar
+                  </button>
+                </div>
+              ) : (
+                <div
+                  onClick={() => !uploading && fileInputRef.current?.click()}
+                  className="border-2 border-dashed border-slate-300 hover:border-blue-500 rounded-2xl p-6 text-center cursor-pointer transition-colors bg-slate-50 hover:bg-blue-50/30"
+                >
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleFileUpload(f);
+                    }}
+                  />
+                  {uploading ? (
+                    <div className="flex flex-col items-center gap-2 text-blue-600">
+                      <Loader2 size={24} className="animate-spin" />
+                      <p className="text-xs font-bold">Subiendo al bucket {BUCKET}...</p>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-center gap-2 text-slate-500">
+                      <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+                        <Upload size={18} />
+                      </div>
+                      <p className="text-xs font-bold text-slate-700">
+                        Haz clic para subir imagen
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        Recomendado 1600x520 px · PNG/JPG/WebP
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {uploadError && (
+                <div className="flex items-center gap-1.5 text-xs text-rose-600 font-medium">
+                  <AlertCircle size={13} />
+                  {uploadError}
+                </div>
+              )}
+
+              <input
+                type="url"
+                value={imagenUrl}
+                onChange={(e) => setImagenUrl(e.target.value)}
+                placeholder="O pega URL directa (https://...)"
+                className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-xl bg-slate-50 text-slate-900 focus:bg-white"
+              />
             </div>
 
             <div>
-              <label className="block text-sm font-semibold text-slate-600 mb-1.5">
-                Imagen del banner <span className="text-red-500">*</span>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                Título de Campaña *
               </label>
-              <ImageUploader
-                onUploaded={(url) => setImagenUrl(url)}
-                onUploading={setIsUploading}
+              <input
+                type="text"
+                value={titulo}
+                onChange={(e) => setTitulo(e.target.value)}
+                placeholder="Ej: Cámaras Hikvision con 20% Dscto."
+                required
+                className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-xl bg-slate-50 text-slate-900 focus:bg-white"
               />
-              {imagenUrl && (
-                <p className="mt-1.5 text-xs text-emerald-600 flex items-center gap-1 font-semibold">
-                  <CheckCircle2 size={12} /> Imagen lista para guardar
-                </p>
-              )}
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div className="col-span-2">
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                  Enlace destino
+                </label>
+                <input
+                  type="text"
+                  value={enlace}
+                  onChange={(e) => setEnlace(e.target.value)}
+                  placeholder="/#catalogo"
+                  className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-xl bg-slate-50 text-slate-900 focus:bg-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                  Orden
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={orden}
+                  onChange={(e) => setOrden(Number(e.target.value))}
+                  className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-xl bg-slate-50 text-slate-900 focus:bg-white"
+                />
+              </div>
             </div>
 
             <button
               type="submit"
-              id="create-banner-btn"
-              disabled={saving || isUploading}
-              className="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white font-bold px-6 py-3 rounded-xl text-sm flex items-center gap-2 transition"
+              disabled={submitting || uploading}
+              className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
-              {saving ? <><Loader2 size={16} className="animate-spin" /> Guardando…</> : <><Plus size={16} /> Publicar Banner</>}
+              {submitting ? (
+                <>
+                  <Loader2 size={16} className="animate-spin" />
+                  Publicando...
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 size={16} />
+                  Publicar Banner
+                </>
+              )}
             </button>
           </form>
-        </div>
+        </section>
 
-        {/* ── Lista de banners ── */}
-        <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
-          <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
-            <h2 className="font-extrabold text-base flex items-center gap-2">
-              <ImageIcon size={18} /> Banners activos en carrusel
+        {/* Lista de Banners */}
+        <section className="w-full flex-1 min-w-0 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-extrabold text-slate-900">
+              Banners Registrados ({banners.length})
             </h2>
-            <span className="text-slate-400 text-sm">{banners.filter(b => b.activo).length} de {banners.length} activos</span>
+            <span className="text-xs font-semibold text-slate-500">
+              {banners.filter((b) => b.activo).length} visibles en portada
+            </span>
           </div>
 
           {loading ? (
-            <div className="p-10 text-center"><Loader2 className="animate-spin text-blue-500 mx-auto" size={28} /></div>
-          ) : error ? (
-            <div className="p-6 text-red-600 font-semibold text-sm">{error}</div>
+            <div className="space-y-4">
+              {[1, 2].map((i) => (
+                <div
+                  key={i}
+                  className="bg-white rounded-2xl border border-slate-200 p-4 animate-pulse flex gap-4"
+                >
+                  <div className="w-40 h-20 bg-slate-100 rounded-xl shrink-0" />
+                  <div className="flex-1 space-y-2 py-1">
+                    <div className="h-4 bg-slate-100 rounded w-1/2" />
+                    <div className="h-3 bg-slate-100 rounded w-1/3" />
+                  </div>
+                </div>
+              ))}
+            </div>
           ) : banners.length === 0 ? (
-            <div className="p-12 text-center text-slate-400">
-              <ImageIcon size={40} className="mx-auto mb-3" strokeWidth={1} />
-              <p className="font-bold text-slate-600">Sin banners configurados</p>
-              <p className="text-sm mt-1">Agrega tu primer banner usando el formulario de arriba.</p>
+            <div className="bg-white rounded-3xl border border-dashed border-slate-300 p-12 text-center">
+              <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
+                <ImageIcon size={22} />
+              </div>
+              <p className="text-sm font-bold text-slate-800">No hay banners registrados</p>
+              <p className="text-xs text-slate-500 mt-1">
+                Sube el primer banner para activarlo en el carrusel principal.
+              </p>
             </div>
           ) : (
-            <div className="divide-y divide-slate-100">
-              {banners.map((banner, idx) => (
-                <div key={banner.id} className="flex items-center gap-4 px-5 py-4 hover:bg-slate-50 transition">
-                  {/* Miniatura */}
-                  <div className="w-20 h-14 rounded-xl overflow-hidden bg-slate-100 flex-shrink-0">
-                    <img src={banner.imagen_url} alt={banner.titulo} className="w-full h-full object-cover" />
-                  </div>
-
-                  {/* Info */}
-                  <div className="flex-1 min-w-0">
-                    <p className="font-bold text-slate-800 text-sm truncate">{banner.titulo}</p>
-                    {banner.enlace_opcional && (
-                      <p className="text-xs text-blue-500 truncate mt-0.5">{banner.enlace_opcional}</p>
-                    )}
-                    <p className="text-xs text-slate-400 mt-0.5">
-                      {new Date(banner.createdAt).toLocaleDateString('es-PE')}
-                    </p>
-                  </div>
-
-                  {/* Estado badge */}
-                  <span className={`text-xs font-bold px-2.5 py-1 rounded-full border ${
+            <div className="space-y-4">
+              {banners.map((banner) => (
+                <div
+                  key={banner.id}
+                  className={`bg-white rounded-2xl border shadow-sm overflow-hidden transition-all ${
                     banner.activo
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                      : 'bg-slate-100 text-slate-500 border-slate-200'
-                  }`}>
-                    {banner.activo ? 'Activo' : 'Oculto'}
-                  </span>
+                      ? 'border-slate-200'
+                      : 'border-slate-200 bg-slate-50/70 opacity-75'
+                  }`}
+                >
+                  <div className="flex flex-col sm:flex-row">
+                    <div className="sm:w-56 aspect-[16/9] sm:aspect-auto bg-slate-100 shrink-0 relative overflow-hidden">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={banner.imagen_url}
+                        alt={banner.titulo}
+                        className="w-full h-full object-cover"
+                      />
+                      <span
+                        className={`absolute top-2.5 left-2.5 inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full ${
+                          banner.activo
+                            ? 'bg-emerald-500 text-white'
+                            : 'bg-slate-800 text-slate-200'
+                        }`}
+                      >
+                        {banner.activo ? <Eye size={10} /> : <EyeOff size={10} />}
+                        {banner.activo ? 'Activo' : 'Oculto'}
+                      </span>
+                    </div>
 
-                  {/* Acciones */}
-                  <div className="flex items-center gap-1.5 flex-shrink-0">
-                    <button onClick={() => reorder(banner.id, 'up')} disabled={idx === 0}
-                      className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-30 flex items-center justify-center transition">
-                      <ArrowUp size={14} />
-                    </button>
-                    <button onClick={() => reorder(banner.id, 'down')} disabled={idx === banners.length - 1}
-                      className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-30 flex items-center justify-center transition">
-                      <ArrowDown size={14} />
-                    </button>
-                    <button onClick={() => toggleActivo(banner.id, banner.activo)}
-                      className={`w-8 h-8 rounded-lg flex items-center justify-center transition ${
-                        banner.activo ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-600' : 'bg-slate-100 hover:bg-slate-200 text-slate-500'
-                      }`}>
-                      {banner.activo ? <Eye size={14} /> : <EyeOff size={14} />}
-                    </button>
-                    <button onClick={() => handleDelete(banner.id)}
-                      className="w-8 h-8 rounded-lg bg-red-50 hover:bg-red-100 text-red-500 flex items-center justify-center transition">
-                      <Trash2 size={14} />
-                    </button>
+                    <div className="flex-1 p-4 flex flex-col justify-between gap-3 min-w-0">
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <h3 className="font-bold text-slate-900 text-sm line-clamp-1">
+                            {banner.titulo}
+                          </h3>
+                          <span className="text-[11px] font-mono bg-slate-100 text-slate-600 px-2 py-0.5 rounded-md shrink-0">
+                            Orden #{banner.orden}
+                          </span>
+                        </div>
+
+                        {banner.enlace_opcional && (
+                          <p className="text-xs text-blue-600 mt-1 flex items-center gap-1 truncate">
+                            <ExternalLink size={12} /> {banner.enlace_opcional}
+                          </p>
+                        )}
+                        <p className="text-[11px] text-slate-400 mt-1">
+                          Creado el{' '}
+                          {new Date(banner.createdAt).toLocaleDateString('es-PE', {
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric',
+                          })}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                        <button
+                          type="button"
+                          onClick={() => toggleActivo(banner)}
+                          disabled={togglingId === banner.id}
+                          className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-xl transition-colors cursor-pointer ${
+                            banner.activo
+                              ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                              : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                          }`}
+                        >
+                          {togglingId === banner.id ? (
+                            <Loader2 size={13} className="animate-spin" />
+                          ) : banner.activo ? (
+                            <ToggleRight size={15} />
+                          ) : (
+                            <ToggleLeft size={15} />
+                          )}
+                          {banner.activo ? 'Ocultar' : 'Activar'}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(banner)}
+                          disabled={deletingId === banner.id}
+                          className="ml-auto inline-flex items-center gap-1 text-xs font-bold text-rose-600 hover:bg-rose-50 px-3 py-1.5 rounded-xl transition-colors cursor-pointer"
+                        >
+                          {deletingId === banner.id ? (
+                            <Loader2 size={13} className="animate-spin" />
+                          ) : (
+                            <Trash2 size={13} />
+                          )}
+                          Eliminar
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </div>
               ))}
             </div>
           )}
-        </div>
-
-        <p className="text-xs text-slate-400 text-center mt-4">
-          💡 Asegúrate de crear el bucket <code className="bg-slate-100 px-1.5 py-0.5 rounded text-slate-600">publicidad</code> en Supabase Storage con acceso público.
-        </p>
+        </section>
       </div>
+
+      <AdminToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }

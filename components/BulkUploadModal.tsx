@@ -1,7 +1,16 @@
-"use client";
-import { useState, useRef } from "react";
-import * as XLSX from "xlsx";
-import { UploadCloud, X, FileSpreadsheet, Download, AlertCircle, Loader2 } from "lucide-react";
+'use client';
+
+import { useState, useRef } from 'react';
+import * as XLSX from 'xlsx';
+import {
+  X,
+  UploadCloud,
+  FileSpreadsheet,
+  CheckCircle2,
+  AlertCircle,
+  Download,
+} from 'lucide-react';
+import { adminFetch, extractApiError } from '@/lib/adminAuth';
 
 interface BulkUploadModalProps {
   isOpen: boolean;
@@ -9,233 +18,238 @@ interface BulkUploadModalProps {
   onSuccess: () => void;
 }
 
-export default function BulkUploadModal({ isOpen, onClose, onSuccess }: BulkUploadModalProps) {
-  const [file, setFile] = useState<File | null>(null);
-  const [previewData, setPreviewData] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+interface ParsedRow {
+  nombre: string;
+  sku: string;
+  descripcion: string;
+  precio: number;
+  stock: number;
+  categoryId: string;
+  brandId?: string | null;
+  imagen_url: string;
+}
+
+export default function BulkUploadModal({
+  isOpen,
+  onClose,
+  onSuccess,
+}: BulkUploadModalProps) {
+  const [archivoNombre, setArchivoNombre] = useState('');
+  const [productosPreview, setProductosPreview] = useState<ParsedRow[]>([]);
+  const [subiendo, setSubiendo] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   if (!isOpen) return null;
 
-  const handleDownloadTemplate = () => {
+  const descargarPlantilla = () => {
     const templateData = [
       {
-        nombre: "Producto de Ejemplo",
-        sku: "PROD-001",
-        descripcion: "Descripción del producto",
-        precio: 99.99,
-        stock: 10,
-        categoryId: "AQUÍ_VA_EL_ID_DE_LA_CATEGORÍA",
-        imagen_url: ""
-      }
+        nombre: 'Cámara Bullet IP 4MP Hikvision',
+        sku: 'CAM-BUL-001',
+        descripcion: 'Resolución 4MP, visión nocturna IR 30m, IP67',
+        precio: 249.9,
+        stock: 15,
+        categoryId: 'PEGAR-UUID-DE-CATEGORIA-AQUI',
+        brandId: '',
+        imagen_url: 'https://ejemplo.com/imagen.jpg',
+      },
     ];
 
-    const ws = XLSX.utils.json_to_sheet(templateData);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Productos");
-    XLSX.writeFile(wb, "Plantilla_Productos.xlsx");
+    const worksheet = XLSX.utils.json_to_sheet(templateData);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'PlantillaProductos');
+    XLSX.writeFile(workbook, 'Plantilla_Carga_Productos.xlsx');
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const selectedFile = e.target.files?.[0];
-    if (selectedFile) {
-      processFile(selectedFile);
-    }
-  };
+    const file = e.target.files?.[0];
+    if (!file) return;
 
-  const processFile = (file: File) => {
-    setError(null);
-    setLoading(true);
-    setFile(file);
+    setArchivoNombre(file.name);
+    setErrorMsg('');
 
     const reader = new FileReader();
-    reader.onload = (e) => {
+    reader.onload = (evt) => {
       try {
-        const data = e.target?.result;
-        const workbook = XLSX.read(data, { type: "binary" });
+        const data = new Uint8Array(evt.target?.result as ArrayBuffer);
+        const workbook = XLSX.read(data, { type: 'array' });
         const firstSheetName = workbook.SheetNames[0];
         const worksheet = workbook.Sheets[firstSheetName];
-        const jsonData = XLSX.utils.sheet_to_json(worksheet);
-        
+        const jsonData = XLSX.utils.sheet_to_json(worksheet) as Record<string, unknown>[];
+
         if (jsonData.length === 0) {
-          setError("El archivo está vacío o no tiene el formato correcto.");
-          setPreviewData([]);
-        } else {
-          setPreviewData(jsonData);
+          setErrorMsg('El archivo Excel está vacío.');
+          setProductosPreview([]);
+          return;
         }
-      } catch (err) {
-        setError("Error al procesar el archivo. Asegúrate de que sea un Excel válido.");
-      } finally {
-        setLoading(false);
+
+        const mappedData: ParsedRow[] = jsonData.map((row) => ({
+          nombre: String(row.nombre || row.Nombre || '').trim(),
+          sku: String(row.sku || row.SKU || '').trim(),
+          descripcion: String(row.descripcion || row.Descripcion || '').trim(),
+          precio: Number(row.precio || row.Precio || 0),
+          stock: parseInt(String(row.stock || row.Stock || 0), 10),
+          categoryId: String(row.categoryId || row.CategoryId || '').trim(),
+          brandId: String(row.brandId || row.BrandId || '').trim() || null,
+          imagen_url: String(row.imagen_url || row.Imagen_url || '').trim(),
+        }));
+
+        setProductosPreview(mappedData);
+      } catch {
+        setErrorMsg('Error al leer el archivo. Asegúrate de usar un .xlsx o .csv válido.');
+        setProductosPreview([]);
       }
     };
-    reader.onerror = () => {
-      setError("Error al leer el archivo.");
-      setLoading(false);
-    };
-    reader.readAsBinaryString(file);
+    reader.readAsArrayBuffer(file);
   };
 
-  const handleSubmit = async () => {
-    if (previewData.length === 0) return;
-    
-    setLoading(true);
-    setError(null);
-    
+  const subirProductosMasivos = async () => {
+    if (productosPreview.length === 0) return;
+
+    const invalidos = productosPreview.filter(
+      (p) => !p.nombre || !p.sku || !p.categoryId || p.precio <= 0 || Number.isNaN(p.precio)
+    );
+    if (invalidos.length > 0) {
+      setErrorMsg(
+        `Hay ${invalidos.length} filas incompletas. Verifica nombre, sku, categoryId y precio mayor a 0.`
+      );
+      return;
+    }
+
+    setSubiendo(true);
+    setErrorMsg('');
+
     try {
-      const token = localStorage.getItem("adminToken");
-      const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000';
-      
-      const response = await fetch(`${API_URL}/api/products/bulk`, {
+      const res = await adminFetch('/api/products/bulk', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify(previewData)
+        body: JSON.stringify(productosPreview),
       });
-      
-      const data = await response.json();
-      
-      if (response.ok && data.success) {
-        alert(data.message || `Se importaron productos exitosamente.`);
-        setFile(null);
-        setPreviewData([]);
+
+      if (res.ok) {
+        setProductosPreview([]);
+        setArchivoNombre('');
         onSuccess();
         onClose();
-      } else {
-        if (data.errors && Array.isArray(data.errors)) {
-          // Extraer los mensajes de error detallados (ej: "body[0].categoryId: ID inválido")
-          const errorDetails = data.errors.map((e: any) => {
-            const path = e.path.join('.').replace('body.', 'Fila ');
-            return `${path}: ${e.message}`;
-          }).join(' | ');
-          setError(`${data.message}: ${errorDetails}`);
-        } else {
-          setError(data.message || "Error al importar los productos. Verifica los datos.");
-        }
+      } else if (res.status !== 401) {
+        setErrorMsg(await extractApiError(res, 'Error al procesar los productos'));
       }
-    } catch (err) {
-      setError("Error de conexión al servidor.");
+    } catch {
+      setErrorMsg('Error de conexión al enviar los datos.');
     } finally {
-      setLoading(false);
+      setSubiendo(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        
-        {/* Header */}
-        <div className="flex justify-between items-center p-6 border-b border-gray-100 bg-gray-50">
-          <div>
-            <h2 className="text-xl font-bold text-gray-800">Carga Masiva de Productos</h2>
-            <p className="text-sm text-gray-500 mt-1">Sube tu inventario usando un archivo Excel.</p>
-          </div>
-          <button onClick={onClose} className="p-2 hover:bg-gray-200 rounded-full transition-colors text-gray-500">
-            <X size={20} />
+    <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+      <div className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl border border-slate-200 overflow-hidden max-h-[90vh] flex flex-col">
+        <div className="px-6 py-4 border-b border-slate-100 bg-slate-50 flex items-center justify-between shrink-0">
+          <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+            <FileSpreadsheet size={18} className="text-emerald-600" />
+            Carga Masiva por Excel / CSV
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 rounded-xl"
+            aria-label="Cerrar"
+          >
+            <X size={18} />
           </button>
         </div>
 
-        {/* Content */}
-        <div className="p-6 overflow-y-auto">
-          
-          <div className="flex justify-end mb-4">
-            <button 
-              onClick={handleDownloadTemplate}
-              className="flex items-center gap-2 text-sm text-blue-600 hover:text-blue-800 font-medium transition-colors"
+        <div className="overflow-y-auto p-6 space-y-5">
+          <div className="bg-blue-50/70 border border-blue-100 p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-bold text-blue-900">1. Descarga el formato oficial</p>
+              <p className="text-xs text-blue-700 mt-0.5">
+                Los SKUs duplicados se omiten automáticamente.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={descargarPlantilla}
+              className="inline-flex items-center gap-1.5 bg-white border border-blue-200 text-blue-700 px-3.5 py-2 rounded-xl text-xs font-bold hover:bg-blue-50 cursor-pointer shrink-0"
             >
-              <Download size={16} /> Descargar Plantilla de Ejemplo
+              <Download size={14} /> Plantilla .xlsx
             </button>
           </div>
 
-          {!file ? (
-            <div 
-              className="border-2 border-dashed border-gray-300 rounded-xl p-10 flex flex-col items-center justify-center text-center bg-gray-50 hover:bg-gray-100 transition-colors cursor-pointer"
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <UploadCloud size={48} className="text-blue-500 mb-4" />
-              <h3 className="text-lg font-bold text-gray-700 mb-2">Haz clic para subir tu Excel</h3>
-              <p className="text-gray-500 text-sm">Soporta archivos .xlsx y .csv</p>
-              <input 
-                type="file" 
-                ref={fileInputRef} 
-                onChange={handleFileChange} 
-                accept=".xlsx, .csv" 
-                className="hidden" 
-              />
+          <div
+            onClick={() => fileInputRef.current?.click()}
+            className="border-2 border-dashed border-slate-300 hover:border-blue-500 bg-slate-50 hover:bg-blue-50/30 p-8 rounded-2xl text-center cursor-pointer transition-all"
+          >
+            <input
+              type="file"
+              ref={fileInputRef}
+              onChange={handleFileChange}
+              accept=".xlsx,.xls,.csv"
+              className="hidden"
+            />
+            <div className="w-12 h-12 rounded-2xl bg-white border border-slate-200 text-blue-600 flex items-center justify-center mx-auto mb-3 shadow-sm">
+              <UploadCloud size={22} />
             </div>
-          ) : (
-            <div className="border border-gray-200 rounded-xl p-6 bg-white">
-              <div className="flex items-center gap-4 mb-6">
-                <div className="p-3 bg-green-100 text-green-600 rounded-lg">
-                  <FileSpreadsheet size={24} />
-                </div>
-                <div>
-                  <p className="font-bold text-gray-800">{file.name}</p>
-                  <p className="text-sm text-gray-500">{(file.size / 1024).toFixed(2)} KB</p>
-                </div>
-                <button 
-                  onClick={() => { setFile(null); setPreviewData([]); setError(null); }}
-                  className="ml-auto text-sm text-red-500 hover:text-red-700 font-medium"
-                >
-                  Cambiar archivo
-                </button>
-              </div>
+            {archivoNombre ? (
+              <p className="font-bold text-slate-900 text-sm">{archivoNombre}</p>
+            ) : (
+              <p className="font-bold text-slate-700 text-sm">
+                Haz clic para seleccionar tu archivo Excel (.xlsx o .csv)
+              </p>
+            )}
+          </div>
 
-              {loading ? (
-                <div className="flex flex-col items-center justify-center py-8 text-gray-500">
-                  <Loader2 className="animate-spin mb-2" size={32} />
-                  <p>Procesando archivo...</p>
-                </div>
-              ) : error ? (
-                <div className="p-4 bg-red-50 text-red-700 rounded-lg flex items-start gap-3">
-                  <AlertCircle size={20} className="shrink-0 mt-0.5" />
-                  <p className="text-sm">{error}</p>
-                </div>
-              ) : (
-                <div className="bg-blue-50 text-blue-800 p-4 rounded-lg flex items-center justify-between">
-                  <div>
-                    <p className="font-bold">¡Archivo listo!</p>
-                    <p className="text-sm mt-1">Se detectaron <strong>{previewData.length}</strong> productos listos para importar.</p>
+          {errorMsg && (
+            <div className="bg-rose-50 text-rose-700 border border-rose-200 p-3.5 rounded-xl flex items-start gap-2.5 text-xs font-medium">
+              <AlertCircle size={16} className="shrink-0 mt-0.5" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
+          {productosPreview.length > 0 && (
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between text-xs font-bold text-emerald-700">
+                <span className="flex items-center gap-1.5">
+                  <CheckCircle2 size={15} /> {productosPreview.length} filas detectadas
+                </span>
+              </div>
+              <div className="max-h-48 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100 text-xs">
+                {productosPreview.slice(0, 8).map((p, idx) => (
+                  <div key={idx} className="p-2.5 flex justify-between items-center gap-4">
+                    <span className="font-semibold text-slate-900 truncate">{p.nombre}</span>
+                    <span className="font-mono text-slate-500 shrink-0">
+                      {p.sku} · S/ {p.precio.toFixed(2)}
+                    </span>
                   </div>
-                  <CheckCircle size={24} className="text-blue-600" />
-                </div>
-              )}
+                ))}
+                {productosPreview.length > 8 && (
+                  <div className="p-2 text-center text-slate-500 bg-slate-50">
+                    +{productosPreview.length - 8} filas más
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </div>
 
-        {/* Footer */}
-        <div className="p-6 border-t border-gray-100 bg-gray-50 flex justify-end gap-3">
-          <button 
+        <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex justify-end gap-2.5">
+          <button
+            type="button"
             onClick={onClose}
-            className="px-5 py-2.5 rounded-xl font-bold text-gray-600 hover:bg-gray-200 transition-colors"
+            className="px-4 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-200/70 rounded-xl"
           >
             Cancelar
           </button>
-          <button 
-            onClick={handleSubmit}
-            disabled={!file || loading || previewData.length === 0 || !!error}
-            className="px-5 py-2.5 rounded-xl font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 transition-colors flex items-center gap-2"
+          <button
+            type="button"
+            onClick={subirProductosMasivos}
+            disabled={productosPreview.length === 0 || subiendo}
+            className="px-5 py-2.5 text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 rounded-xl cursor-pointer"
           >
-            {loading ? <Loader2 size={18} className="animate-spin" /> : <UploadCloud size={18} />}
-            Confirmar Importación
+            {subiendo ? 'Importando...' : `Importar (${productosPreview.length})`}
           </button>
         </div>
-
       </div>
     </div>
-  );
-}
-
-// Componente helper temporal
-function CheckCircle({ size, className }: { size: number, className?: string }) {
-  return (
-    <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
-      <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
-      <polyline points="22 4 12 14.01 9 11.01"></polyline>
-    </svg>
   );
 }

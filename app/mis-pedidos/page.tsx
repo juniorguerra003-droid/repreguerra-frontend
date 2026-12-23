@@ -1,42 +1,31 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
-import { Receipt, ShoppingCart } from 'lucide-react';
 import MisPedidosView from '@/components/MisPedidosView';
 
 export const metadata: Metadata = {
-  title: 'Mis Pedidos – Repreguerra',
-  description: 'Consulta el historial y estado de tus pedidos en Repreguerra.',
+  title: 'Mis Pedidos',
+  description: 'Consulta el historial, seguimiento y comprobantes PDF de tus pedidos en Representaciones Guerra.',
 };
 
 export default function MisPedidosPage() {
   return (
-    <div className="min-h-screen bg-gray-50 flex flex-col">
-      {/* Header */}
-      <header className="sticky top-0 z-30 bg-gray-950/95 backdrop-blur-md text-white shadow-lg">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
-          <Link
-            href="/"
-            className="text-xl font-extrabold tracking-widest uppercase hover:text-blue-400 transition"
-          >
-            Repreguerra
-          </Link>
-          <Link
-            href="/"
-            className="flex items-center gap-2 text-gray-400 hover:text-white text-xs font-bold uppercase tracking-widest transition"
-          >
-            <ShoppingCart size={16} />
-            <span className="hidden sm:inline">Tienda</span>
-          </Link>
-        </div>
-      </header>
+    <main className="relative flex-1 overflow-hidden bg-gradient-to-b from-[#e8f0fe] via-[#f1f5fc] to-[#edf2fa]">
+      {/* Textura arquitectónica sutil + halos corporativos */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 opacity-55 [background-image:radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:22px_22px]"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-24 left-1/4 h-80 w-[34rem] -translate-x-1/2 rounded-full bg-blue-500/12 blur-3xl"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute top-48 right-0 h-72 w-96 rounded-full bg-indigo-500/10 blur-3xl"
+      />
 
-      <main className="flex-1">
+      <div className="relative z-10">
         <MisPedidosView />
-      </main>
-
-      <footer className="border-t border-gray-200 py-6 text-center text-gray-400 text-xs bg-white">
-        <p>© {new Date().getFullYear()} Repreguerra · Historial de pedidos</p>
-      </footer>
-    </div>
+      </div>
+    </main>
   );
 }
